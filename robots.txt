@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://sealbell.github.io/sitemap.xml
