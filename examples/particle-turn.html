@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="比较目标掉头后保留速度和清零速度的两条位置曲线。">
+<title>目标掉头后，圆点还会向右走多远？</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; min-height: 100svh; background: #070e1d; color: #e6f0ff; color-scheme: dark;
+    display: grid; place-items: center; font: 14px system-ui, "Microsoft YaHei", sans-serif;
+  }
+  main {
+    width: min(960px, 100%); min-width: 0; height: clamp(290px, 100svh, 460px);
+    background: #0a152b; border-radius: 12px; border: 1px solid #263c58;
+    padding: 14px 20px 8px; display: grid; grid-template-rows: auto 1fr auto; gap: 10px;
+  }
+  h1 { position: absolute; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  header, label, header span { display: flex; align-items: center; gap: 12px }
+  header { justify-content: space-between }
+  header span { gap: 7px }
+  header span::before { content: ""; width: 22px; border-top: 3px solid currentColor }
+  header span + span::before { border-top-style: dashed }
+  .keep { color: #62eff9 }
+  .clear { color: #cea9ff }
+  b { font: bold 15px Consolas, monospace }
+  canvas { display: block; width: 100%; height: 100%; min-height: 0 }
+  input { flex: 1; width: 1px; min-width: 0; margin: 0; height: 36px; accent-color: #54e4ef; cursor: pointer }
+  input:focus-visible { outline: 2px solid #71f6ff }
+  #time { min-width: 6ch; text-align: right }
+  @media (max-width: 490px) {
+    main { padding: 12px 10px 6px }
+    header { font-size: 12px; gap: 6px }
+    header span { gap: 4px }
+    header span::before { width: 14px }
+    b { font-size: 13px }
+  }
+</style>
+<main>
+  <h1>目标掉头后，圆点还会向右走多远？</h1>
+  <header>
+    <span class="keep">保留速度 <b id="keep"></b></span>
+    <span class="clear">速度清零 <b id="clear"></b></span>
+  </header>
+  <canvas role="img" aria-label="横轴为掉头后经过的毫秒数，纵轴为距原点的像素数。保留速度的曲线先升后降，在约 116 毫秒处达到最高点。速度清零的曲线一直下降。"></canvas>
+  <label>掉头后 <input type="range" min="0" max="400" value="16" aria-label="目标掉头后经过的毫秒数"><b id="time"></b></label>
+</main>
+<script>
+  const canvas = document.querySelector('canvas')
+  const ctx = canvas.getContext('2d')
+  const slider = document.querySelector('input')
+  const rate = 5
+  // 从原点静止出发，追向右边 300 px 处。经过 0.2 秒，目标突然回到原点。
+  const x0 = 300 - 600 / Math.E
+  const v0 = 1500 / Math.E
+
+  // 目标为零，取正文 step() 的位置部分。
+  function position(v, ms) {
+    const t = ms / 1000
+    return (x0 + (v + rate * x0) * t) * Math.exp(-rate * t)
+  }
+
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight
+    const ms = slider.valueAsNumber
+    const x = t => 33 + t / 400 * (w - 55)
+    const y = px => 11 + (1 - px / 120) * (h - 38)
+    ctx.clearRect(0, 0, w, h)
+    ctx.font = '12px Consolas, monospace'
+    ctx.fillStyle = '#b4c4db'
+    ctx.lineWidth = 1
+    ctx.textAlign = 'right'
+    for (let px = 0; px <= 120; px += 30) {
+      ctx.fillText(px, 24, y(px) + 4)
+      ctx.fillStyle = '#253650'
+      ctx.fillRect(x(0), y(px), x(400) - x(0), 1)
+      ctx.fillStyle = '#b4c4db'
+    }
+    ctx.textAlign = 'center'
+    for (let t = 0; t <= 400; t += 100) ctx.fillText(t + ' ms', x(t), h - 5)
+    ctx.fillStyle = '#a9bddb'
+    ctx.fillRect(x(ms), y(120), 1, y(0) - y(120))
+
+    function line(id, velocity, color, dash) {
+      ctx.lineWidth = 2.5
+      ctx.strokeStyle = color
+      ctx.setLineDash(dash)
+      ctx.beginPath()
+      for (let t = 0; t <= 400; t++) ctx.lineTo(x(t), y(position(velocity, t)))
+      ctx.stroke()
+      ctx.setLineDash([])
+      const value = position(velocity, ms)
+      ctx.beginPath()
+      ctx.arc(x(ms), y(value), 4.5, 0, 2 * Math.PI)
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.strokeStyle = '#0a152b'
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+      document.getElementById(id).textContent = value.toFixed(1) + ' px'
+    }
+    line('keep', v0, '#62eff9', [])
+    line('clear', 0, '#cea9ff', [6, 5])
+    document.getElementById('time').textContent = ms + ' ms'
+    slider.setAttribute('aria-valuetext', ms + ' 毫秒')
+  }
+
+  slider.oninput = draw
+  new ResizeObserver(() => {
+    const scale = Math.min(devicePixelRatio, 2)
+    canvas.width = Math.round(canvas.clientWidth * scale)
+    canvas.height = Math.round(canvas.clientHeight * scale)
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    draw()
+  }).observe(canvas)
+</script>

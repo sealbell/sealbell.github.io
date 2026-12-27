@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="让目标跳到右边，逐帧比较直接跟手和临界阻尼两种运动。">
+<title>粒子引力场 · 跟手与惯性对照</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; color: #e6f0ff; background: #070e1d; color-scheme: dark;
+    font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+    min-height: 100svh; display: grid; place-items: center;
+  }
+  main {
+    width: min(100%, 960px); height: clamp(360px, 100svh, 560px);
+    display: grid; grid-template-rows: 1fr auto; min-width: 0;
+    background: #0e1b30; border: 1px solid #263c58; border-radius: 12px; overflow: hidden;
+  }
+  h1 { position: absolute; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .sky {
+    position: relative; isolation: isolate; overflow: hidden;
+    background: radial-gradient(ellipse at 15% 48%, #0c294b, transparent 56%),
+                radial-gradient(ellipse at 90% 60%, #221b50, transparent 62%), #050d23;
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair }
+  .sky::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(#050d2380, transparent 22%, transparent 80%, #050d2380);
+  }
+  .key, .tip {
+    position: absolute; z-index: 1; pointer-events: none; color: #c6d4ea;
+    font-size: 13px; text-shadow: 0 1px 4px #020c20, 0 1px 8px #020c20;
+  }
+  .key { inset: 14px 20px auto; display: flex; align-items: center; gap: 18px }
+  .key span { display: flex; align-items: center; gap: 8px }
+  .dot { border: 2px solid #51ecfa; border-radius: 50%; width: 10px; height: 10px; box-shadow: 0 0 8px #4fe4ff94 }
+  .key strong { margin-left: auto; font-weight: 400; white-space: nowrap }
+  #fraction { font: bold 17px ui-monospace, Consolas, monospace; color: #68f5ff; margin-left: 6px }
+  .tip { inset: auto 0 12px; text-align: center; color: #afc1df }
+  .controls {
+    border-top: 1px solid #253a59; padding: 14px 20px 16px;
+    display: grid; gap: 10px 24px;
+    grid-template-columns: auto 1fr auto; align-items: center;
+  }
+  button, input, label { font: inherit; color: inherit; cursor: pointer }
+  button, .mode { border-radius: 8px; border: none; display: flex; align-items: center; justify-content: center }
+  button { background: none; gap: 6px; padding: 0 4px; height: 36px }
+  svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round }
+  :focus-visible { outline: 2px solid #71f6ff; outline-offset: 3px }
+  canvas:focus-visible { outline-offset: -4px }
+  .mode { padding: 3px; background: #071123; gap: 2px }
+  .mode label { position: relative }
+  .mode input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0 }
+  .mode span { display: block; padding: 6px 14px; color: #afc1df; border-radius: 6px; white-space: nowrap }
+  .mode :checked + span { background: #183949; color: #6ef6ff; box-shadow: inset 0 0 0 1px #265d70 }
+  .mode :focus-visible + span { outline: 2px solid #71f6ff }
+  .mode label:hover span, #reset:hover { color: white }
+  #reset { color: #bdcde4 }
+  .row { display: flex; align-items: center; gap: 14px; min-width: 0; white-space: nowrap }
+  .timeline { grid-column: 1 / -1 }
+  .speed:has(:disabled) { opacity: .56 }
+  input[type=range] { flex: 1; width: 1px; min-width: 0; margin: 0; height: 32px; accent-color: #54e4ef }
+  input:disabled { cursor: default }
+  .value { font: 15px Consolas, monospace; text-align: right; min-width: 4ch }
+  #time { min-width: 7ch; color: #d8e9ff }
+  #play { width: 84px; font-weight: 650; background: #5ee8f5; color: #061625 }
+  #play:hover { background: #95f8ff }
+  #play svg { width: 13px; fill: currentColor; stroke: none }
+  #play[aria-pressed=true] .start, #play[aria-pressed=false] .pause { display: none }
+  @media (max-width: 610px) {
+    .controls { grid-template-columns: 1fr auto; gap: 5px 14px; padding: 10px 14px 12px }
+    .mode { justify-self: start }
+    .mode span { padding-inline: 12px }
+    .speed { grid-column: 1 / -1; grid-row: 2 }
+    #play { width: 72px }
+    .key { inset: 11px 14px auto; font-size: 12px; gap: 12px }
+    .key span { gap: 5px }
+    #fraction { font-size: 15px }
+    .tip { bottom: 9px; font-size: 12px }
+    .row { gap: 10px }
+  }
+  @media (max-width: 330px) {
+    .mode span { padding-inline: 8px }
+    .controls { gap: 5px 6px; padding-inline: 10px }
+    .key { gap: 8px; inset-inline: 10px }
+  }
+</style>
+<main>
+  <h1>粒子引力场的两种跟随方式</h1>
+  <div class="sky">
+    <canvas tabindex="0" aria-label="粒子引力场。轻点画布或按方向键改变目标，按重置返回初始帧。"></canvas>
+    <div class="key">
+      <span><i class="dot"></i>引力中心</span>
+      <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/></svg>目标</span>
+      <strong>已走<b id="fraction">26.4%</b></strong>
+    </div>
+    <div class="tip">轻点星空，换个目标</div>
+    <noscript>请启用 JavaScript 后再试。</noscript>
+  </div>
+  <div class="controls">
+    <div class="mode" role="radiogroup" aria-label="跟随方式">
+      <label><input type="radio" name="mode" id="direct"><span>直接跟手</span></label>
+      <label><input type="radio" name="mode" id="spring" checked><span>惯性吸引</span></label>
+    </div>
+    <div class="row speed">
+      <label for="rate">响应速度</label>
+      <input type="range" id="rate" min="2" max="10" step="0.2" value="5">
+      <span class="value" id="speed">5.0</span>
+    </div>
+    <button id="reset">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.5 8" /></svg>重置
+    </button>
+    <div class="row timeline">
+      <button id="play" aria-pressed="false">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path class="start" d="M2 1l13 7-13 7z"/><path class="pause" d="M2 1h4v14H2zm8 0h4v14h-4z"/></svg>
+        <span>播放</span>
+      </button>
+      <input type="range" id="seek" min="0" max="2000" step="10" value="200" aria-label="经过时间，单位毫秒">
+      <span class="value" id="time">200 ms</span>
+    </div>
+  </div>
+</main>
+<script>
+  const get = id => document.getElementById(id)
+  const canvas = document.querySelector('canvas')
+  const ctx = canvas.getContext('2d')
+  const seek = get('seek'), rate = get('rate'), play = get('play')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const start = { x: 0.2, y: 0.5 }
+  let target = { x: 0.8, y: 0.5 }
+  let width, height, frame = 0, resume = false
+
+  // 只模拟一个中心。目标固定时，一次走完整段时间，往回拖也能复原。
+  function step(p, target, rate, dt) {
+    const d = p.x - target
+    const a = p.v + rate * d
+    const decay = Math.exp(-rate * dt)
+    p.x = target + (d + a * dt) * decay
+    p.v = (p.v - rate * a * dt) * decay
+  }
+
+  // 左右各三条星流。位置只依赖时间和这批固定的随机数。
+  let seed = 73
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  const stars = Array.from({length: 2200}, (_, i) => ({
+    side: i % 2 ? 1 : -1, arm: Math.floor(random() * 3),
+    start: random(), speed: 0.065 + random() * 0.09,
+    offset: random() + random() + random() - 1.5,
+    glow: random() ** 3, dust: i % 6 === 0
+  }))
+  const colors = ['#32edfa', '#3a88ff', '#84caff', '#9766ff', '#ec9fff', '#706dff']
+
+  function drawStars(cx, cy, t) {
+    const amplitude = Math.min(height * 0.32, width * 0.27)
+    const count = Math.min(stars.length, Math.round(width * 3.1))
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    for (let i = 0; i < count; i++) {
+      const s = stars[i]
+      const r = 1 - (s.start + t * s.speed) % 1
+      let x, y
+      if (s.dust) {
+        x = s.start * width
+        y = (0.5 + s.offset) * height
+      } else {
+        const edge = s.side < 0 ? -30 : width + 30
+        x = cx + (edge - cx) * r
+        const wave = Math.sin(r * 4.9 + s.arm * 1.6 - t * 0.25)
+        const bend = wave * Math.sin(r * 2.25) + (s.arm - 1) * r * 0.46
+        const spread = (0.026 + r * 0.25) * s.offset
+        const axis = cy + (height / 2 - cy) * r * r
+        y = axis + (s.side * bend + spread) * amplitude
+      }
+      const size = 1 + 1.75 * s.glow
+      const alpha = (0.29 + 0.65 * s.glow) * (s.dust ? 0.45 : 1)
+      ctx.fillStyle = colors[s.arm + (s.side > 0 ? 3 : 0)]
+      if (s.glow > 0.35) {
+        ctx.globalAlpha = alpha * 0.09
+        ctx.fillRect(x - size, y - size, size * 3, size * 3)
+      }
+      ctx.globalAlpha = alpha
+      ctx.fillRect(x, y, size, size)
+      if (s.glow > 0.94) {
+        ctx.globalAlpha = alpha * 0.55
+        ctx.fillRect(x - size, y + 1, size * 3, 1)
+        ctx.fillRect(x + 1, y - size, 1, size * 3)
+      }
+    }
+    ctx.restore()
+  }
+
+  function drawGuide(cx, cy) {
+    const x = target.x * width, y = target.y * height
+    const x0 = start.x * width, y0 = start.y * height
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(cx, cy)
+    ctx.lineTo(x, y)
+    ctx.setLineDash([4, 6])
+    ctx.strokeStyle = '#b4e7ff9c'
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.beginPath()
+    ctx.moveTo(x0, y0)
+    ctx.lineTo(cx, cy)
+    ctx.strokeStyle = '#71f3ff'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(x0, y0, 3, 0, 2 * Math.PI)
+    ctx.fillStyle = '#07152e'
+    ctx.fill()
+    ctx.stroke()
+    // 青色圆点表示引力中心，白色十字表示目标。
+    ctx.shadowBlur = 12
+    ctx.shadowColor = '#36eaff'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(cx, cy, 9, 0, 2 * Math.PI)
+    ctx.fillStyle = '#092745'
+    ctx.fill()
+    ctx.strokeStyle = '#55efff'
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(cx, cy, 4, 0, 2 * Math.PI)
+    ctx.fillStyle = '#81ffff'
+    ctx.fill()
+    ctx.translate(x, y)
+    ctx.shadowBlur = 4
+    ctx.shadowColor = '#070c1e'
+    ctx.strokeStyle = '#fff'
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    for (let i = 0; i < 4; i++) {
+      ctx.moveTo(7, 0)
+      ctx.lineTo(17, 0)
+      ctx.rotate(Math.PI / 2)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  function render() {
+    const direct = get('direct').checked
+    const t = seek.valueAsNumber / 1000
+    // 把整段路程当作一个单位，算出已走的比例，再映射回画布。
+    const p = {x: 0, v: 0}
+    if (direct) p.x = 1
+    else step(p, 1, rate.valueAsNumber, t)
+    const cx = (start.x + (target.x - start.x) * p.x) * width
+    const cy = (start.y + (target.y - start.y) * p.x) * height
+    ctx.clearRect(0, 0, width, height)
+    drawStars(cx, cy, t)
+    drawGuide(cx, cy)
+    get('fraction').textContent = (100 * p.x).toFixed(1) + '%'
+    rate.disabled = direct
+    get('speed').textContent = direct ? '—' : rate.valueAsNumber.toFixed(1)
+    get('time').textContent = seek.value + ' ms'
+    seek.setAttribute('aria-valuetext', seek.value + ' 毫秒')
+  }
+
+  function resize() {
+    width = canvas.clientWidth
+    height = canvas.clientHeight
+    const scale = Math.min(devicePixelRatio, 2)
+    canvas.width = Math.round(width * scale)
+    canvas.height = Math.round(height * scale)
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    render()
+  }
+
+  // 同一时刻切换模式或调整速度，便于逐帧对照。
+  function pause(restart = false) {
+    cancelAnimationFrame(frame)
+    frame = 0
+    resume = !restart && seek.valueAsNumber > 0 && seek.value !== seek.max
+    play.setAttribute('aria-pressed', 'false')
+    play.querySelector('span').textContent = restart ? '播放' :
+      (seek.value === seek.max ? '重播' : resume ? '继续' : '播放')
+  }
+
+  function run(from) {
+    pause()
+    let zero
+    function tick(now) {
+      zero ??= now - from
+      seek.value = now - zero
+      render()
+      if (seek.value === seek.max) pause()
+      else frame = requestAnimationFrame(tick)
+    }
+    play.setAttribute('aria-pressed', 'true')
+    play.querySelector('span').textContent = '暂停'
+    frame = requestAnimationFrame(tick)
+  }
+
+  play.onclick = () => {
+    if (frame) return pause()
+    run(resume ? seek.valueAsNumber : 0)
+  }
+  for (const input of document.querySelectorAll('input')) {
+    input.oninput = () => {
+      if (frame || input === seek) pause()
+      render()
+    }
+  }
+  get('reset').onclick = () => {
+    pause(true)
+    get('spring').checked = true
+    rate.value = 5
+    seek.value = 200
+    target = { x: 0.8, y: 0.5 }
+    render()
+  }
+
+  function aim(x, y) {
+    target.x = Math.max(0.07, Math.min(0.93, x))
+    target.y = Math.max(0.25, Math.min(0.75, y))
+    if (reduced.matches) {
+      pause(true)
+      seek.value = 200
+      render()
+    } else run(0)
+  }
+  canvas.onclick = event => {
+    const rect = canvas.getBoundingClientRect()
+    aim((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height)
+  }
+  canvas.onkeydown = event => {
+    const delta = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key]
+    if (!delta) return
+    event.preventDefault()
+    aim(target.x + delta[0] * 0.05, target.y + delta[1] * 0.05)
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden && frame) pause() })
+  reduced.addEventListener('change', () => { if (frame) pause() })
+  new ResizeObserver(resize).observe(canvas)
+  resize()
+</script>
