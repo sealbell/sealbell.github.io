@@ -39,7 +39,7 @@
     if (!el || !el.getClientRects().length) return
     const { left, top, width, height } = el.getBoundingClientRect()
     // The panoramic art has a large blank area behind the text on desktop.
-    const offset = kind === 'scene' && !narrow.matches ? width * .405 : 0
+    const offset = kind === 'scene' && !narrow.matches ? width * .335 : 0
     const x = left + offset
     const y = top + (kind === 'rule' ? height : 0)
     const w = Math.min(innerWidth - x - 9, width - offset)
@@ -51,14 +51,16 @@
   function plan() {
     const tracks = [
       ['Seal', '#52e5fa', job('#intro-title', 'type', 680, 1130),
-        job('.post-card:not([hidden]) .post-info', 'box', 2180, 850)],
-      ['Pixel', '#b69bff', job('.hero-art', 'scene', 630, 1660)],
+        job('.lead-story .post-info', 'box', 2180, 850)],
+      ['Pixel', '#b69bff', job('.hero-art', 'scene', 630, 1660),
+        job('.post-row:not([hidden]) ~ .post-row:not([hidden])', 'box', 2600, 575)],
       ['Bell', '#ffbe67', job('.hello', 'type', 510, 670),
         job('.tagline', 'type', 1450, 1080)],
       ['Wave', '#6ce6ac', job('.hero-links', 'box', 1020, 840),
-        job('.post-card:not([hidden]) .cover', 'box', 2070, 880)],
-      ['Byte', '#ff86b8', job('.feed-heading', 'rule', 850, 1180),
-        job('.post-card:not([hidden]) ~ .post-card:not([hidden])', 'box', 2430, 745)]
+        job('.lead-story .cover', 'box', 2070, 880)],
+      ['Byte', '#ff86b8', job('.lead-story .magazine-heading', 'rule', 820, 620),
+        job('.feed .magazine-heading', 'rule', 1580, 590),
+        job('.post-row:not([hidden])', 'box', 2350, 770)]
     ]
     return tracks.map(([name, color, ...jobs]) => ({name, color, jobs: jobs.filter(Boolean)}))
       .filter(track => track.jobs.length)
