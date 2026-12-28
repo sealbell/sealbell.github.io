@@ -97,6 +97,28 @@
   let releaseAt = 0
   let flow = 0
   let energy = 0
+  let scrollUntil = 0, heroEnd = 0, lastScroll = 0
+  let baseInterval, limit, busyFrames = 0, healthyFrames = 0
+  const constrained = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4
+  const touch = matchMedia('(pointer: coarse)')
+
+  // Preserve the seeded pattern. A single slow frame shouldn't change density.
+  function adapt(delta, cost) {
+    if (delta > baseInterval * 2 + 6 || cost > 8) {
+      busyFrames++
+      healthyFrames = 0
+      if (busyFrames >= 6) {
+        limit = Math.max(Math.floor(stars.length * .5), Math.floor(limit * .8))
+        busyFrames = 0
+      }
+    } else {
+      busyFrames = 0
+      if (++healthyFrames >= 100) {
+        limit = Math.min(stars.length, limit + 60)
+        healthyFrames = 0
+      }
+    }
+  }
 
   // Two currents, with separate depths. The art is stable across page loads.
   function scatter(count) {
@@ -145,12 +167,13 @@
     const colors = light ? day : night
     const amplitude = Math.min(height * 0.26, width * 0.31, 320)
     const gain = (light ? 0.74 : 1) * (0.53 + energy * 0.47)
-    const sceneBottom = hero ? hero.getBoundingClientRect().bottom : 0
+    const sceneBottom = heroEnd - lastScroll
     const quietZone = Math.min(width * 0.28, reading ? 320 : 425)
     const fade = Math.min(155, width * 0.2)
     const low = reading ? 0.14 : 0.5
 
-    for (const star of stars) {
+    for (let i = 0; i < limit; i++) {
+      const star = stars[i]
       const layer = layers[star.depth]
       const distance = 1 - (star.start + flow * star.speed) % 1
       const reach = star.side < 0 ? layer.x : 1 - layer.x
@@ -191,11 +214,14 @@
   }
 
   function tick(now) {
-    if (now - last < 15) {
+    const idle = now >= releaseAt && energy < .4
+    const interval = now < scrollUntil || idle ? 48 : baseInterval
+    if (now - last < interval) {
       frame = requestAnimationFrame(tick)
       return
     }
-    const dt = Math.min(0.08, (now - last) / 1000)
+    const delta = now - last
+    const dt = Math.min(0.08, delta / 1000)
     last = now
     const pulling = now < releaseAt
     if (!pulling) targetX = targetY = 0.5
@@ -211,10 +237,13 @@
     } else {
       frame = requestAnimationFrame(tick)
     }
+    const start = performance.now()
     draw()
+    if (pulling && now >= scrollUntil) adapt(delta, performance.now() - start)
   }
 
   function pull(event, hold) {
+    if (root.hasAttribute('data-iris')) return
     targetX = clamp(event.clientX / width)
     targetY = clamp(event.clientY / height)
     const now = performance.now()
@@ -249,7 +278,11 @@
     tap = null
   }, passive)
   window.addEventListener('pointercancel', () => { tap = null }, passive)
-  window.addEventListener('scroll', () => { tap = null }, passive)
+  window.addEventListener('scroll', () => {
+    tap = null
+    lastScroll = scrollY
+    scrollUntil = performance.now() + 140
+  }, passive)
   root.addEventListener('pointerleave', event => {
     if (event.pointerType === 'mouse') release()
   }, passive)
@@ -259,11 +292,20 @@
     if (!active) return
     width = canvas.clientWidth
     height = canvas.clientHeight
-    const scale = Math.min(devicePixelRatio, 1.5, Math.sqrt(2600000 / (width * height)))
+    if (!width || !height) return
+    lastScroll = scrollY
+    heroEnd = hero ? hero.getBoundingClientRect().bottom + lastScroll : 0
+    const compact = touch.matches || width <= 700
+    const budget = constrained ? 950000 : compact ? 1400000 : 2600000
+    const scale = Math.min(devicePixelRatio, constrained ? 1.15 : 1.5, Math.sqrt(budget / (width * height)))
     canvas.width = Math.round(width * scale)
     canvas.height = Math.round(height * scale)
     ctx.setTransform(scale, 0, 0, scale, 0, 0)
-    stars = scatter(Math.min(2400, Math.round(Math.sqrt(width * height) * 1.6)))
+    const cap = constrained ? (compact ? 460 : 1050) : (compact ? 800 : 2400)
+    baseInterval = compact || constrained ? 31 : 15
+    limit = Math.min(cap, Math.round(Math.sqrt(width * height) * 1.6))
+    stars = scatter(limit)
+    healthyFrames = busyFrames = 0
     draw()
   }
 
@@ -288,7 +330,17 @@
     else toggle.title = status
     if (!enabled || reduced.matches || document.hidden || document.fullscreenElement ||
         search.open || root.dataset.intro || focused) return stop()
-    if (active) return draw()
+    if (active) {
+      if (root.hasAttribute('data-iris')) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        release()
+      } else if (!frame && energy) {
+        last = performance.now()
+        frame = requestAnimationFrame(tick)
+      }
+      return draw()
+    }
     active = true
     document.body.prepend(canvas)
     resize()
@@ -303,7 +355,7 @@
     sync()
   })
   const observer = new MutationObserver(sync)
-  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-reading-focus']})
+  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-iris', 'data-reading-focus']})
   observer.observe(search, {attributeFilter: ['open']})
   reduced.addEventListener('change', sync)
   document.addEventListener('visibilitychange', sync)

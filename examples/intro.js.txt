@@ -38,13 +38,12 @@
     const el = document.querySelector(selector)
     if (!el || !el.getClientRects().length) return
     const { left, top, width, height } = el.getBoundingClientRect()
-    if (top > innerHeight - 30 || top + height < 0) return
     // The panoramic art has a large blank area behind the text on desktop.
     const offset = kind === 'scene' && !narrow.matches ? width * .405 : 0
     const x = left + offset
     const y = top + (kind === 'rule' ? height : 0)
     const w = Math.min(innerWidth - x - 9, width - offset)
-    const h = kind === 'rule' ? 0 : Math.min(height, innerHeight - y - 8)
+    const h = kind === 'rule' ? 0 : height
     const stops = kind === 'type' ? textStops(el, left) : null
     return { el, kind, start, end: start + duration, x, y, w, h, stops, offset, width, height }
   }
@@ -73,6 +72,7 @@
   }
 
   function caption(ctx, text, x, y, color) {
+    if (y < -21 || y > innerHeight + 20) return
     ctx.font = '600 11px JetBrains, monospace'
     const width = ctx.measureText(text).width + 14
     x = Math.max(4, Math.min(x, innerWidth - width - 5))
@@ -141,7 +141,7 @@
       if (width > 95 && height > 46) {
         caption(ctx, Math.round(width) + ' × ' + Math.round(height), px - 95, py - 30, color)
       }
-      if (kind === 'scene') {
+      if (kind === 'scene' && py >= 0 && y < innerHeight) {
         ctx.setLineDash([4, 6])
         ctx.globalAlpha *= .52
         line(ctx, px, 0, px, innerHeight)
@@ -172,23 +172,29 @@
       button.hidden = true
       return
     }
-    const tracks = plan()
-    if (!tracks.length) return
-    const ratio = Math.min(devicePixelRatio, 1.5)
-    canvas.width = innerWidth * ratio
-    canvas.height = innerHeight * ratio
+    // Lock scrolling before measuring. Replay also starts from the top of the hero.
+    root.dataset.intro = 'playing'
+    if (scrollY) scrollTo({top: 0, behavior: 'instant'})
     canvas.className = 'intro-canvas'
     canvas.setAttribute('aria-hidden', 'true')
-    ctx.scale(ratio, ratio)
-    const logo = document.querySelector('.brand img').getBoundingClientRect()
-    const origin = {x: logo.left + logo.width / 2, y: logo.top + logo.height / 2}
+    document.body.append(canvas)
     const target = {x: innerWidth * .72, y: Math.min(innerHeight * .36, 263)}
+    let tracks, tasks = [], origin
+    function fit() {
+      const width = canvas.clientWidth
+      const height = canvas.clientHeight
+      const ratio = Math.min(devicePixelRatio, 1.5, Math.sqrt(2800000 / (width * height)))
+      canvas.width = width * ratio
+      canvas.height = height * ratio
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      const logo = document.querySelector('.brand img').getBoundingClientRect()
+      origin = {x: logo.left + logo.width / 2, y: logo.top + logo.height / 2}
+      tracks = plan()
+      tasks = tracks.flatMap(track => track.jobs)
+    }
     const controller = new AbortController()
     const options = { signal: controller.signal, passive: true }
-    const tasks = tracks.flatMap(track => track.jobs)
-    const finishAt = Math.max(...tasks.map(task => task.end)) + 420
-    const start = performance.now()
-    let frame, timeout
+    let frame, timeout, lastPaint = -Infinity
     stop = () => {
       controller.abort()
       cancelAnimationFrame(frame)
@@ -200,28 +206,42 @@
       stop = null
     }
     const cancel = stop
-    for (const event of ['wheel','scroll','resize','pagehide']) {
-      window.addEventListener(event, cancel, options)
+    try {
+      fit()
+    } catch (error) {
+      cancel()
+      throw error
     }
+    if (!tracks.length) return cancel()
+    const finishAt = Math.max(...tasks.map(task => task.end)) + 420
+    const start = performance.now()
+    timeout = setTimeout(cancel, finishAt + 250)
+    window.addEventListener('resize', fit, options)
+    window.addEventListener('pagehide', cancel, options)
     document.addEventListener('keydown', event => {
-      if (event.target !== button || !['Enter', ' '].includes(event.key)) cancel()
+      if (isScrollKey(event) || (event.target === button && event.key === 'Enter')) return
+      cancel()
     }, options)
     document.addEventListener('visibilitychange', cancel, options)
-    document.addEventListener('pointerdown', event => {
+    // A touch scroll starts with pointerdown too. Only a completed click skips.
+    document.addEventListener('click', event => {
       if (!button.contains(event.target)) cancel()
-    }, options)
+    }, { ...options, capture: true })
     document.addEventListener('pointermove', event => {
       target.x = event.clientX
       target.y = event.clientY
     }, options)
-    document.body.append(canvas)
-    root.dataset.intro = 'playing'
     label.textContent = '跳过开场'
     for (const task of tasks) task.el.style.opacity = '0'
 
     function tick(now) {
       const time = now - start
       if (time > finishAt) return cancel()
+      if (now - lastPaint < 14) {
+        frame = requestAnimationFrame(tick)
+        return
+      }
+      lastPaint = now
       ctx.clearRect(0, 0, innerWidth, innerHeight)
       tracks.forEach((track, i) => {
         const angle = i * Math.PI * 2 / tracks.length + Math.min(time, 290) / 110
@@ -255,9 +275,11 @@
       })
       frame = requestAnimationFrame(tick)
     }
-    timeout = setTimeout(cancel, finishAt + 250)
     frame = requestAnimationFrame(tick)
-    try { sessionStorage.setItem('sealbell-seen', '1') } catch {}
+  }
+
+  function isScrollKey(event) {
+    return ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
   }
 
   button.hidden = reduced.matches
@@ -268,18 +290,30 @@
   button.addEventListener('click', () => stop ? stop() : play())
   if (root.dataset.intro === 'waiting') {
     const preparing = new AbortController()
-    for (const event of ['pointerdown', 'keydown', 'wheel']) {
-      document.addEventListener(event, () => {
+    const options = {signal: preparing.signal}
+    let ready = false
+    function finish(start = false) {
+      preparing.abort()
+      if (root.dataset.intro !== 'waiting') return
+      try {
+        if (start) play()
+      } finally {
         if (root.dataset.intro === 'waiting') delete root.dataset.intro
-      }, { signal: preparing.signal, passive: true })
+      }
     }
-    Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 180))])
+    function startWhenVisible() {
+      if (ready && !document.hidden) finish(true)
+    }
+    document.addEventListener('visibilitychange', startWhenVisible, options)
+    window.addEventListener('pagehide', () => finish(), options)
+    document.addEventListener('click', () => finish(), {...options, capture: true})
+    document.addEventListener('keydown', event => {
+      if (!isScrollKey(event)) finish()
+    }, options)
+    Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 100))])
       .then(() => {
-        preparing.abort()
-        if (root.dataset.intro === 'waiting' && scrollY < 4) play()
-      })
-      .finally(() => {
-        if (root.dataset.intro === 'waiting') delete root.dataset.intro
+        ready = true
+        startWhenVisible()
       })
   }
 })()
