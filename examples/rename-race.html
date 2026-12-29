@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>会话重命名 · 响应乱序与并发写入实验</title>
+<meta name="description" content="在浏览器中模拟列表响应乱序和并发写入，比较启用版本检查前后的结果。">
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; display: grid; place-items: center; min-height: 100svh;
+    color-scheme: dark; color: #eaf6ff; background: #080f1d;
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  main { width: min(100%, 800px); min-width: 0; background: #101d33; min-height: 376px }
+  h1, p { margin: 0 }
+  header {
+    position: relative; isolation: isolate; overflow: hidden; height: 80px;
+    background: linear-gradient(108deg,#132947 12%,#32527a 70%,#935e68);
+    padding: 14px 20px;
+  }
+  svg {
+    position: absolute; right: 0; bottom: 0; height: 100%; z-index: -1;
+    mask-image: linear-gradient(to right, transparent, black 32%);
+  }
+  h1 { font-size: 19px; font-weight: 650; letter-spacing: .04em }
+  header p { margin-bottom: 3px; font: 12px/1.5 ui-monospace,Consolas,monospace; letter-spacing: .1em; color: #88edf0 }
+  section { padding: 0 20px 10px }
+  .row, label, .tools, .pair { display: flex; align-items: center; gap: 10px }
+  .row, .tools { justify-content: space-between }
+  .tools { min-height: 52px }
+  label, button { min-height: 38px; cursor: pointer; white-space: nowrap }
+  label { gap: 8px }
+  button, input { margin: 0; font: inherit; color: inherit }
+  button { border: 0; border-radius: 8px; background: #233e60; padding: 0 14px }
+  button.primary { background: #68e5e4; color: #082039; font-weight: 650 }
+  button:disabled { background: #1d3049; color: #9fb5ce; cursor: default }
+  @media (hover:hover) { button:enabled:hover { filter: brightness(1.18) } }
+  :focus-visible { outline: 2px solid #ffda9b; outline-offset: 3px }
+  input[type=checkbox] { accent-color: #68e5e4; width: 17px; height: 17px }
+  #reset { color: #c3d7ed; padding-inline: 8px; background: transparent }
+  .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+  article { padding: 11px 14px; background: #172b47; border: 1px solid #304968; border-radius: 10px }
+  .row { color: #c6d8ee; font-size: 13px }
+  b { font: 600 13px/1.5 ui-monospace,Consolas,monospace; color: #72ecea }
+  strong { font-size: 18px; font-weight: 600; display: block; margin-top: 5px }
+  .warning, .warning b { color: #ffd399 }
+  @media (prefers-reduced-motion: no-preference) {
+    article.warning { animation: alert .36s ease-out }
+    @keyframes alert { from { background: #66412f } }
+  }
+  .warning { border-color: #c98e5b }
+  .strip { background: #0a1528; color: #c0d3eb; border-radius: 8px; padding: 0 14px; margin: 10px 0; min-height: 38px; gap: 4px }
+  .strip b { color: #ffd399; font-size: 13px }
+  .actions button, article button { width: 100%; min-height: 42px }
+  #status { padding: 10px 0 0; color: #c2d5ed; font-size: 14px; line-height: 1.6 }
+  #status.warning { color: #ffcf8f }
+  input[type=text] { width: 100%; padding: 5px 7px; margin: 8px 0; border: 1px solid #445c7c; border-radius: 6px; background: #0c1a2e; font-size: 16px }
+  nav { display: flex; justify-content: center; gap: 25px; padding: 14px }
+  a { color: #83eeed; text-underline-offset: 4px }
+  [hidden] { display: none }
+  @media (max-width: 480px) {
+    section, header { padding-inline: 12px }
+    header { background: linear-gradient(100deg,#132947,#2f5177) }
+    svg { right: -32px; mask-image: linear-gradient(to right, transparent 28%, black 62%) }
+    .pair { gap: 8px }
+    article { padding: 10px 8px }
+    .strip { padding-inline: 9px }
+    button { padding-inline: 4px }
+    #status, .row { font-size: 13px }
+  }
+  @media (max-width: 560px) {
+    .tools { min-height: 46px }
+    #write .strip { margin-block: 8px 0 }
+    #write article { padding-block: 8px }
+    #status { padding-top: 7px }
+  }
+  @media (max-width: 315px) {
+    h1 { font-size: 16px }
+    svg { opacity: .55 }
+    section { padding-inline: 7px }
+    .strip, .strip b, #status { font-size: 12px }
+    .row { gap: 2px }
+    strong { font-size: 16px }
+  }
+</style>
+<main>
+  <header>
+    <svg viewBox="0 0 350 80" aria-hidden="true">
+      <defs>
+        <linearGradient id="water" x2="0" y2="1">
+          <stop stop-color="#4a91aa"/>
+          <stop offset="1" stop-color="#183052"/>
+        </linearGradient>
+      </defs>
+      <circle cx="226" cy="50" r="27" fill="#ffbf861c"/>
+      <circle cx="226" cy="50" r="20" fill="#ffdfaa"/>
+      <path fill="#bedce8" d="M109 27h39l-13-2-6-3-6 3zm145-9h26l-9-2-4-2z"/>
+      <path d="M0 61l45-5 28-9 26 5 16-5 21 7 30-1 29 10" fill="#284566"/>
+      <path fill="url(#water)" d="M0 60h350v20H0z"/>
+      <path stroke="#ffdb9e" d="M205 61h43m-34 3h18m-23 3h29m-20 4h11m-15 4h8"/>
+      <path fill="#fff2d5" d="M284 49l3-22h7l3 22z"/>
+      <path fill="#f58d6e" d="M286 36h9l1 6h-11z"/>
+      <path fill="#142844" d="M284 28v-2h2v-6l5-4 4 4v6h2v2z"/>
+      <path fill="#ffdd96" d="M288 21h5v5h-5z"/>
+      <path fill="#10213a" d="M350 31l-19 8-14-3-15 12-20-2-9 8-7 2-5 6-17 9 22 1 12 8h72z"/>
+      <path fill="none" stroke="#132641" stroke-width="1.5" d="M165 25q4-1 7 4 1-5 6-6m7-7q3 0 5 3 2-4 5-4"/>
+    </svg>
+    <p id="number"></p>
+    <h1></h1>
+  </header>
+  <section>
+    <div class="tools">
+      <label><input id="guard" type="checkbox"><span></span></label>
+      <button id="reset">↺ 重置</button>
+    </div>
+    <div id="read">
+      <div class="pair">
+        <article id="side"><div class="row">聊天侧栏<b></b></div><strong></strong></article>
+        <article id="store"><div class="row">数据库<b></b></div><strong></strong></article>
+      </div>
+      <div class="row strip"><span id="pending">列表等待返回</span><b>周末随记 · v4</b></div>
+      <div class="pair actions">
+        <button class="primary" id="rename">改名为海边骑行</button>
+        <button id="deliver">放行旧列表</button>
+      </div>
+    </div>
+    <div id="write" hidden>
+      <div class="pair">
+        <article>
+          <div class="row">窗口 A<b></b></div>
+          <input type="text" aria-label="窗口 A 草稿" maxlength="8" autocomplete="off">
+          <button class="primary">保存 A</button>
+        </article>
+        <article>
+          <div class="row">窗口 B<b></b></div>
+          <input type="text" aria-label="窗口 B 草稿" maxlength="8" autocomplete="off">
+          <button class="primary">保存 B</button>
+        </article>
+      </div>
+      <div class="row strip"><span>数据库</span><b id="current"></b></div>
+    </div>
+    <p id="status" role="status"></p>
+    <noscript>开启 JavaScript 即可控制两个请求的顺序。</noscript>
+  </section>
+  <nav hidden><a href="#read">响应乱序</a><a href="#write">并发写入</a></nav>
+</main>
+<script>
+  const $ = selector => document.querySelector(selector)
+  const guard = $('#guard')
+  const rename = $('#rename')
+  const deliver = $('#deliver')
+  const editors = Array.from(document.querySelectorAll('#write article'), (el, index) => ({
+    el, field: el.querySelector('input'), button: el.querySelector('button'),
+    version: el.querySelector('b'), name: index ? 'B' : 'A'
+  }))
+  const initial = { title: '周末随记', version: 4 }
+  let db, visible, waiting, writing
+
+  function say(text, warning = false) {
+    $('#status').textContent = text
+    $('#status').classList.toggle('warning', warning)
+  }
+
+  function showRow(el, row) {
+    el.querySelector('strong').textContent = row.title
+    el.querySelector('b').textContent = 'v' + row.version
+  }
+
+  function paint() {
+    showRow($('#side'), visible)
+    showRow($('#store'), db)
+    $('#side').classList.toggle('warning', visible.version < db.version)
+    $('#pending').textContent = waiting ? '列表等待返回' : '列表已返回'
+    $('#current').textContent = db.title + ' · v' + db.version
+  }
+
+  function reset() {
+    db = visible = initial
+    waiting = { ...db }
+    rename.disabled = deliver.disabled = false
+    for (const editor of editors) {
+      editor.expected = db.version
+      editor.version.textContent = '基于 v' + db.version
+      editor.field.value = editor.name === 'A' ? '海边骑行' : '灯塔日落'
+      editor.button.textContent = '保存 ' + editor.name
+      editor.button.disabled = editor.field.disabled = false
+      editor.el.classList.remove('warning')
+    }
+    paint()
+    say(writing ? '两个窗口均基于 v4 编辑。依次保存两份草稿。' : '列表已读到 v4。先改名，再放行旧列表，对照两侧版本。')
+  }
+
+  rename.onclick = () => {
+    db = visible = { title: '海边骑行', version: db.version + 1 }
+    rename.disabled = true
+    paint()
+    say(waiting ? '改名成功。侧栏和数据库均为 v5，列表响应仍为 v4。' : '列表先返回，改名后侧栏和数据库均为 v5。')
+  }
+
+  deliver.onclick = () => {
+    const stale = waiting.version < visible.version
+    if (!guard.checked || !stale) visible = waiting
+    waiting = null
+    deliver.disabled = true
+    paint()
+    if (!stale) say('侧栏已接收 v4。现在提交改名请求。')
+    else if (guard.checked) say('已忽略列表中的旧标题。侧栏与数据库均为 v5。')
+    else say('侧栏回退至 v4，数据库仍为 v5。可启用版本保护对照。', true)
+  }
+
+  for (const editor of editors) {
+    editor.button.onclick = () => {
+      const title = editor.field.value.trim()
+      if (!title) {
+        say('会话标题不能为空。', true)
+        editor.field.focus()
+        return
+      }
+      const changed = db.version !== editor.expected
+      if (guard.checked && changed) {
+        say('409 冲突。预期 v' + editor.expected + '，当前 v' + db.version + '。已保留草稿，请核对后再提交。', true)
+        editor.expected = db.version
+        editor.version.textContent = '重试 v' + db.version
+        editor.button.textContent = '再次保存 ' + editor.name
+        editor.el.classList.add('warning')
+        return
+      }
+      db = { title, version: db.version + 1 }
+      editor.version.textContent = '已存 v' + db.version
+      editor.el.classList.remove('warning')
+      editor.button.disabled = editor.field.disabled = true
+      paint()
+      say(changed ? '未检查版本。基于 v4 的草稿覆盖了 v5，写入 v6。' :
+        '窗口 ' + editor.name + ' 保存成功。' + (db.version === 5 ? '请提交另一窗口的草稿。' : '数据库已更新到 v6。'), changed)
+    }
+  }
+
+  function selectExperiment() {
+    writing = location.hash === '#write'
+    $('#read').hidden = writing
+    $('#write').hidden = !writing
+    $('#number').textContent = writing ? '02 / WRITE' : '01 / READ'
+    $('h1').textContent = writing ? '并发写入与版本冲突' : '列表响应乱序'
+    $('label span').textContent = writing ? '保存时检查版本' : '侧栏版本保护'
+    guard.checked = writing
+    reset()
+  }
+  $('nav').hidden = window.self !== window.top
+  guard.onchange = reset
+  $('#reset').onclick = reset
+  window.onhashchange = selectExperiment
+  selectExperiment()
+</script>
+</html>
