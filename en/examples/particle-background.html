@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en-US" data-theme="dark">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The blog’s full-screen particle field with support for mouse, touch, and reduced motion.">
+<title>Adding the particle background to your page</title>
+<style>
+  /* 1. Keep the canvas behind the page so clicks and scrolling still work. */
+  body { isolation: isolate; margin: 0; min-height: 100svh; background: #090f1d }
+  .particle-field {
+    position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%;
+    pointer-events: none; user-select: none;
+  }
+
+  /* The remaining styles are for the example text, buttons, and dialog. */
+  body { color: #eff6ff; font: 16px/1.75 system-ui, "Microsoft YaHei", sans-serif }
+  main {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 16px; padding: min(7vw, 60px);
+  }
+  h1, h2, p { margin: 0 }
+  h1 { font-size: clamp(24px, 4vw, 38px) }
+  h2 { font-size: 21px }
+  h1::before { content: "// "; color: #52e6ee }
+  p { color: #becee4 }
+  button {
+    padding: 7px 13px; color: inherit; font: inherit; font-size: 14px; cursor: pointer;
+    border: 1px solid #364661; border-radius: 8px; background: #101b2f;
+  }
+  button:hover, button:focus-visible { border-color: #62eaf1 }
+  #field-toggle::before { content: "○ "; color: #a9b8cd }
+  #field-toggle[aria-pressed=true]::before { content: "● "; color: #56f3ff }
+  dialog { max-width: min(78vw, 460px); color: inherit; background: #101b2f; border: 1px solid #364661; border-radius: 14px; padding: 24px }
+  dialog::backdrop { background: #030916bc }
+  ol { padding-left: 1.3em; color: #c3d3e8 }
+  li { margin: 10px 0 }
+  code { color: #65eafa }
+  .quiet { display: none }
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+    .quiet { display: block }
+    .hint { display: none }
+  }
+  @media print { .particle-field, button { display: none } }
+</style>
+<main>
+  <div>
+    <h1>Particle field</h1>
+    <p class="hint">Move the pointer or tap an empty spot. Pause and watch the stars drift back to the center.</p>
+    <p class="quiet">Your motion or contrast preferences have disabled the background.</p>
+  </div>
+  <div>
+    <!-- 2. Keep the toggle. The script sets its visibility, pressed state, and tooltip. -->
+    <button id="field-toggle" type="button" hidden aria-pressed="false">Particle background</button>
+    <button id="help" type="button" aria-haspopup="dialog">Setup</button>
+  </div>
+</main>
+
+<!-- 3. This dialog reuses the ID of the blog search box. Opening it pauses the background. -->
+<dialog id="search" aria-labelledby="heading">
+  <h2 id="heading">Adding the effect to your page</h2>
+  <ol>
+    
+    <li>Open this file in an editor. Copy the background styles at the top of the stylesheet and the <code>field-toggle</code> button.</li>
+    <li>Point <code>#search</code> at your dialog. If you have none, change <code>search.open</code> to <code>search?.open</code> and remove the <code>observer.observe(search, …)</code> line.</li>
+    <li>Place the last script at the end of the body. In the two <code>pull</code> calls, 2300 and 1100 set the delays in milliseconds after mouse movement and a tap.</li>
+    
+  </ol>
+  <form method="dialog"><button>Back to the stars</button></form>
+</dialog>
+<script>
+  document.querySelector('#help').onclick = () => document.querySelector('#search').showModal()
+</script>
+<!-- 4. The build embeds the complete script used on the blog here. -->
+<script>
+// A page background, independent of the lab's directly controlled demo.
+(() => {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  canvas.className = 'particle-field'
+  canvas.setAttribute('aria-hidden', 'true')
+
+  const root = document.documentElement
+  const toggle = document.querySelector('#field-toggle')
+  const search = document.querySelector('#search')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)')
+  const preference = 'sealbell-particles'
+  const reading = document.querySelector('.reading, .about')
+  const floating = toggle.closest('.reading-tools')
+  const hero = document.querySelector('.hero, .lab-hero')
+  const passive = {passive: true}
+  let enabled = true
+  let active = false
+  let tap = null
+  let width, height, stars
+  let frame = 0
+  let last = 0
+  let releaseAt = 0
+  let flow = 0
+  let energy = 0
+  let scrollUntil = 0, heroEnd = 0, lastScroll = 0
+  let baseInterval, limit, busyFrames = 0, healthyFrames = 0
+  const constrained = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4
+  const touch = matchMedia('(pointer: coarse)')
+
+  // Preserve the seeded pattern. A single slow frame shouldn't change density.
+  function adapt(delta, cost) {
+    if (delta > baseInterval * 2 + 6 || cost > 8) {
+      busyFrames++
+      healthyFrames = 0
+      if (busyFrames >= 6) {
+        limit = Math.max(Math.floor(stars.length * .5), Math.floor(limit * .8))
+        busyFrames = 0
+      }
+    } else {
+      busyFrames = 0
+      if (++healthyFrames >= 100) {
+        limit = Math.min(stars.length, limit + 60)
+        healthyFrames = 0
+      }
+    }
+  }
+
+  // Two currents, with separate depths. The art is stable across page loads.
+  function scatter(count) {
+    let seed = 73
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+    return Array.from({length: count}, (_, i) => ({
+      side: i % 2 ? 1 : -1,
+      depth: Math.floor(random() * 3),
+      start: random(),
+      speed: 0.065 + random() * 0.09,
+      arm: Math.floor(random() * 3),
+      offset: (random() + random() + random() - 1.5),
+      glow: random() ** 3,
+      dust: i % 5 === 0
+    }))
+  }
+
+  function focus() {
+    return {x: 0.5, y: 0.5, vx: 0, vy: 0}
+  }
+  const layers = [focus(), focus(), focus()]
+  let targetX = 0.5
+  let targetY = 0.5
+
+  // Exact critically damped spring step, with coordinates in viewport fractions.
+  function advance(layer, rate, dt) {
+    const decay = Math.exp(-rate * dt)
+    const dx = layer.x - targetX
+    const dy = layer.y - targetY
+    const ax = layer.vx + rate * dx
+    const ay = layer.vy + rate * dy
+    layer.x = targetX + (dx + ax * dt) * decay
+    layer.y = targetY + (dy + ay * dt) * decay
+    layer.vx = (layer.vx - rate * ax * dt) * decay
+    layer.vy = (layer.vy - rate * ay * dt) * decay
+  }
+
+  const night = ['#57f2fa', '#54a9fc', '#87e2ff', '#a98aff', '#c39aff', '#859aff']
+  const day = ['#008caa', '#2663d4', '#1796cc', '#7160c5', '#9d5ac9', '#555fc7']
+
+  const clamp = n => Math.max(0, Math.min(1, n))
+
+  function draw() {
+    ctx.clearRect(0, 0, width, height)
+    const light = root.dataset.theme === 'light'
+    const colors = light ? day : night
+    const amplitude = Math.min(height * 0.26, width * 0.31, 320)
+    const gain = (light ? 0.74 : 1) * (0.53 + energy * 0.47)
+    const sceneBottom = heroEnd - lastScroll
+    const quietZone = Math.min(width * 0.28, reading ? 320 : 425)
+    const fade = Math.min(155, width * 0.2)
+    const low = reading ? 0.14 : 0.5
+
+    for (let i = 0; i < limit; i++) {
+      const star = stars[i]
+      const layer = layers[star.depth]
+      const distance = 1 - (star.start + flow * star.speed) % 1
+      const reach = star.side < 0 ? layer.x : 1 - layer.x
+      let x = layer.x * width + star.side * (reach * width + 60) * distance
+      let y
+      if (star.dust) {
+        x = (star.start + (layer.x - 0.5) * 0.09) * width
+        y = (0.5 + star.offset + (layer.y - 0.5) * 0.12) * height
+      } else {
+        // The outer ends stay anchored while the inner ends travel with the pull.
+        const wave = Math.sin(distance * 4.9 + star.arm * 1.6 - flow * 0.25)
+        const bend = wave * Math.sin(distance * 2.25) + (star.arm - 1) * distance * 0.46
+        const spread = (0.026 + distance * 0.25) * star.offset
+        const axis = 0.5 + (layer.y - 0.5) * (1 - distance * distance)
+        y = axis * height + (star.side * bend + spread) * amplitude
+      }
+      if (x < 0 || x > width || y < 0 || y > height) continue
+
+      // Leave the text column and the illustrated side of each hero quieter.
+      const margin = Math.abs(x - width / 2)
+      let shade = low + clamp((margin - quietZone) / fade) * (1 - low)
+      if (y < sceneBottom) shade *= 1 - 0.58 * clamp((x / width - 0.34) * 4) * clamp((sceneBottom - y) / 65)
+      const alpha = gain * shade * (0.34 + 0.66 * star.glow)
+      const size = 1.18 + star.glow * 1.48
+      ctx.fillStyle = colors[star.arm + (star.side > 0 ? 3 : 0)]
+      if (!star.dust && star.glow > 0.32) {
+        ctx.globalAlpha = alpha * 0.075
+        ctx.fillRect(x - size, y - size, size * 3, size * 3)
+      }
+      ctx.globalAlpha = alpha
+      ctx.fillRect(x, y, size, size)
+      if (star.glow > 0.87) {
+        ctx.globalAlpha = alpha * 0.32
+        ctx.fillRect(x - size, y + size * 0.25, size * 3, size * 0.5)
+        ctx.fillRect(x + size * 0.25, y - size, size * 0.5, size * 3)
+      }
+    }
+  }
+
+  function tick(now) {
+    const idle = now >= releaseAt && energy < .4
+    const interval = now < scrollUntil || idle ? 48 : baseInterval
+    if (now - last < interval) {
+      frame = requestAnimationFrame(tick)
+      return
+    }
+    const delta = now - last
+    const dt = Math.min(0.08, delta / 1000)
+    last = now
+    const pulling = now < releaseAt
+    if (!pulling) targetX = targetY = 0.5
+    for (let i = 0; i < layers.length; i++) {
+      advance(layers[i], (pulling ? 5 : 3.8) + i * 1.6, dt)
+    }
+    energy += ((pulling ? 1 : 0) - energy) * (1 - Math.exp(-dt * (pulling ? 4 : 2.2)))
+    flow += dt * energy
+    if (!pulling && energy < 0.002) {
+      layers.forEach(layer => Object.assign(layer, focus()))
+      energy = 0
+      frame = 0
+    } else {
+      frame = requestAnimationFrame(tick)
+    }
+    const start = performance.now()
+    draw()
+    if (pulling && now >= scrollUntil) adapt(delta, performance.now() - start)
+  }
+
+  function pull(event, hold) {
+    if (root.hasAttribute('data-iris')) return
+    targetX = clamp(event.clientX / width)
+    targetY = clamp(event.clientY / height)
+    const now = performance.now()
+    releaseAt = now + hold
+    if (!frame) {
+      last = now
+      frame = requestAnimationFrame(tick)
+    }
+  }
+
+  function release() {
+    tap = null
+    releaseAt = 0
+  }
+  window.addEventListener('pointerdown', event => {
+    tap = null
+    if (!active || event.pointerType === 'mouse' || !event.isPrimary ||
+        event.target.closest('a, button, input, label, summary, .workbench, [contenteditable]')) return
+    tap = {id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp}
+  }, passive)
+  window.addEventListener('pointermove', event => {
+    if (!active) return
+    if (event.pointerType === 'mouse') {
+      if (!event.buttons && !event.target.closest('.workbench')) pull(event, 2300)
+    } else if (tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10) {
+      tap = null
+    }
+  }, passive)
+  window.addEventListener('pointerup', event => {
+    if (tap && tap.id === event.pointerId && event.timeStamp - tap.time < 450 &&
+        Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 10) pull(event, 1100)
+    tap = null
+  }, passive)
+  window.addEventListener('pointercancel', () => { tap = null }, passive)
+  window.addEventListener('scroll', () => {
+    tap = null
+    lastScroll = scrollY
+    scrollUntil = performance.now() + 140
+  }, passive)
+  root.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse') release()
+  }, passive)
+  window.addEventListener('blur', release)
+
+  function resize() {
+    if (!active) return
+    width = canvas.clientWidth
+    height = canvas.clientHeight
+    if (!width || !height) return
+    lastScroll = scrollY
+    heroEnd = hero ? hero.getBoundingClientRect().bottom + lastScroll : 0
+    const compact = touch.matches || width <= 700
+    const budget = constrained ? 950000 : compact ? 1400000 : 2600000
+    const scale = Math.min(devicePixelRatio, constrained ? 1.15 : 1.5, Math.sqrt(budget / (width * height)))
+    canvas.width = Math.round(width * scale)
+    canvas.height = Math.round(height * scale)
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    const cap = constrained ? (compact ? 460 : 1050) : (compact ? 800 : 2400)
+    baseInterval = compact || constrained ? 31 : 15
+    limit = Math.min(cap, Math.round(Math.sqrt(width * height) * 1.6))
+    stars = scatter(limit)
+    healthyFrames = busyFrames = 0
+    draw()
+  }
+
+  function stop() {
+    active = false
+    cancelAnimationFrame(frame)
+    frame = 0
+    energy = 0
+    release()
+    layers.forEach(layer => Object.assign(layer, focus()))
+    canvas.remove()
+  }
+  function sync() {
+    const focused = root.hasAttribute('data-reading-focus')
+    toggle.hidden = !floating && reduced.matches
+    toggle.disabled = !!floating && (reduced.matches || focused)
+    toggle.setAttribute('aria-pressed', enabled && !toggle.disabled)
+    const status = reduced.matches ? 'System settings paused the particles'
+      : focused ? 'Focus mode paused the particles'
+      : enabled ? 'Particles on' : 'Particles off'
+    if (floating) toggle.setAttribute('aria-description', status)
+    else toggle.title = status
+    if (!enabled || reduced.matches || document.hidden || document.fullscreenElement ||
+        search.open || root.dataset.intro || root.dataset.languageMotion === 'waiting' ||
+        root.dataset.languageMotion === 'in' || focused) return stop()
+    if (active) {
+      if (root.hasAttribute('data-iris')) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        release()
+      } else if (!frame && energy) {
+        last = performance.now()
+        frame = requestAnimationFrame(tick)
+      }
+      return draw()
+    }
+    active = true
+    document.body.prepend(canvas)
+    resize()
+  }
+  function restore() {
+    try { enabled = localStorage.getItem(preference) !== 'off' } catch {}
+    sync()
+  }
+  toggle.addEventListener('click', () => {
+    enabled = !enabled
+    try { localStorage.setItem(preference, enabled ? 'on' : 'off') } catch {}
+    sync()
+  })
+  const observer = new MutationObserver(sync)
+  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-language-motion', 'data-iris', 'data-reading-focus']})
+  observer.observe(search, {attributeFilter: ['open']})
+  reduced.addEventListener('change', sync)
+  document.addEventListener('visibilitychange', sync)
+  document.addEventListener('fullscreenchange', sync)
+  window.addEventListener('resize', resize)
+  window.addEventListener('pagehide', stop)
+  window.addEventListener('pageshow', restore)
+  restore()
+})()
+
+</script>

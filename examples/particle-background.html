@@ -60,9 +60,11 @@
 <dialog id="search" aria-labelledby="heading">
   <h2 id="heading">怎样接到自己的页面</h2>
   <ol>
+    
     <li>用编辑器打开这个 HTML，复制样式表开头的背景样式和 <code>field-toggle</code> 按钮。</li>
     <li>把 <code>#search</code> 指向自己的弹窗。页面没有弹窗时，把脚本里的 <code>search.open</code> 改成 <code>search?.open</code>，并删掉 <code>observer.observe(search, …)</code> 那一行。</li>
     <li>把最后一段脚本放到正文末尾。修改两个 <code>pull</code> 调用里的 2300 和 1100，可以改变鼠标停下和手指轻点后等待回中的毫秒数。</li>
+    
   </ol>
   <form method="dialog"><button>回到星空</button></form>
 </dialog>
@@ -329,7 +331,8 @@
     if (floating) toggle.setAttribute('aria-description', status)
     else toggle.title = status
     if (!enabled || reduced.matches || document.hidden || document.fullscreenElement ||
-        search.open || root.dataset.intro || focused) return stop()
+        search.open || root.dataset.intro || root.dataset.languageMotion === 'waiting' ||
+        root.dataset.languageMotion === 'in' || focused) return stop()
     if (active) {
       if (root.hasAttribute('data-iris')) {
         cancelAnimationFrame(frame)
@@ -355,7 +358,7 @@
     sync()
   })
   const observer = new MutationObserver(sync)
-  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-iris', 'data-reading-focus']})
+  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-language-motion', 'data-iris', 'data-reading-focus']})
   observer.observe(search, {attributeFilter: ['open']})
   reduced.addEventListener('change', sync)
   document.addEventListener('visibilitychange', sync)

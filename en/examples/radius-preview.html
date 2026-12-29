@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en-US">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<meta name="description" content="Move the center over the bay and compare the final frame using a percentage or the farthest corner.">
+<title>Day and night · How far short is the circle?</title>
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; min-height: 100svh; background: #080f1d; color: #e8f0ff;
+    font: 14px/1.5 system-ui,sans-serif; color-scheme: dark;
+    display: grid; grid-template-columns: minmax(0,1fr); place-items: center;
+  }
+  main { width: min(100%, 800px); background: #101b2e }
+  h1 { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); overflow: hidden }
+  button, input { color: inherit; font: inherit; margin: 0; cursor: pointer }
+  button { padding: 0 10px; height: 40px; border-radius: 8px; border: 0; background: transparent; white-space: nowrap; flex: none }
+  :focus-visible { outline: 2px solid #68ecff; outline-offset: 2px }
+  .bay {
+    position: relative; aspect-ratio: 2; isolation: isolate; overflow: hidden;
+    cursor: crosshair; touch-action: pan-y; user-select: none; outline-offset: -4px;
+  }
+  /* The top and bottom halves of the same image share an exact horizon. */
+  .bay::before, .night {
+    position: absolute; inset: 0; content: "";
+    background: #233f66 url("/images/bay_hu_eabc71fca6a7c1f2.webp") center top / 100% 200%;
+  }
+  .night { background-position: center bottom; clip-path: circle(36% at 75% 20%) }
+  .bay svg { position: absolute; width: 100%; height: 100%; pointer-events: none }
+  .bay circle, .bay path { vector-effect: non-scaling-stroke }
+  .bay .hint {
+    position: absolute; inset: 12px auto auto 12px; padding: 4px 10px; border-radius: 6px;
+    background: #06122ac9; color: #edf6ff; font-size: 13px; pointer-events: none;
+  }
+  .stats, .tools, .playback, .choices, label, .choices span { display: flex; align-items: center }
+  .controls { padding: 0 16px 10px; height: 148px; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 42px 48px 48px }
+  .stats { justify-content: space-between; color: #acbedc; font-size: 13px }
+  .stats b, output { font: 600 14px/1.4 ui-monospace,Consolas,monospace; color: #f4f8ff }
+  #gap { color: #ffd398 }
+  #gap.covered { color: #62e5ed }
+  .choices { border-radius: 9px; padding: 3px; background: #060e1e; margin-right: auto }
+  label { position: relative }
+  .choices input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+  .choices span { justify-content: center; height: 36px; border-radius: 6px; padding: 0 13px; color: #b8cae6 }
+  input:focus-visible + span { outline: 2px solid #68ecff }
+  input:checked + span { color: #64f3fb; background: #14374a; box-shadow: inset 0 0 0 1px #28627a }
+  .playback { gap: 14px }
+  #play { color: #09182b; background: #62e6ef; font-weight: 650; min-width: 80px }
+  #seek { flex: 1; width: 0; min-width: 0; height: 38px; accent-color: #5ae4ed }
+  output { min-width: 4ch; text-align: right }
+  @media (hover:hover) { button:not(#play):hover { background: #213451; color: #68efff } }
+  @media (max-width: 470px) {
+    body { font-size: 13px }
+    .controls { padding-inline: 10px }
+    .choices span { padding: 0 9px }
+    button { padding-inline: 8px }
+    .stats, .stats b { font-size: 12px }
+    .playback { gap: 9px }
+    #play { min-width: 64px }
+    .bay .hint { inset: 6px auto auto 6px; font-size: 11px; padding: 3px 6px }
+  }
+  @media (max-width: 345px) {
+    .controls { padding-inline: 6px }
+    .choices span { padding: 0 6px }
+    button { padding-inline: 5px }
+    .stats, .stats b { font-size: 11px }
+  }
+</style>
+<main>
+  <h1>Day and night radius demo</h1>
+  <div class="bay" tabindex="0" role="group" aria-label="800 × 400 bay. Tap or use arrow keys to move the center.">
+    <div class="night"></div>
+    <span class="hint">Tap to move</span>
+    <svg viewBox="0 0 800 400" aria-hidden="true" fill="none">
+      <circle id="ring" stroke="#ecffff" stroke-width="1.5"/>
+      <path id="shadow" stroke="#082246" stroke-width="3" opacity=".65"/>
+      <path id="distance" stroke="white" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <path id="missing" stroke="#ffd186" stroke-width="3.5"/>
+      <circle id="corner" r="15" fill="#ffbf63" stroke="#08192c" stroke-width="2"/>
+      <g id="origin">
+        <circle r="18" fill="#062947" stroke="#5af3ff" stroke-width="2"/>
+        <circle r="7" fill="#95f9ff"/>
+      </g>
+    </svg>
+  </div>
+  <div class="controls">
+    <div class="stats">
+      <span>Radius <b id="radius"></b> / <b id="target"></b> px</span>
+      <b id="gap"></b>
+    </div>
+    <div class="tools">
+      <div class="choices" role="radiogroup" aria-label="Final radius">
+        <label><input type="radio" name="method" id="percent" checked><span>Fixed 100%</span></label>
+        <label><input type="radio" name="method" id="farthest"><span>Farthest</span></label>
+      </div>
+      <button id="center">Center</button><button id="reset">Reset</button>
+    </div>
+    <div class="playback">
+      <button id="play" aria-pressed="false">▶ Play</button>
+      <input type="range" min="0" max="100" value="46" id="seek" aria-label="Progress">
+      <output for="seek" id="progress">46%</output>
+      <button id="end">End</button>
+    </div>
+  </div>
+</main>
+<script>
+  const get = id => document.getElementById(id)
+  const bay = document.querySelector('.bay')
+  const night = document.querySelector('.night')
+  const W = 800, H = 400
+  const seek = get('seek')
+  let x = 600, y = 80, frame = 0
+
+  function render() {
+    const fx = x < W / 2 ? W : 0
+    const fy = y < H / 2 ? H : 0
+    const far = Math.hypot(fx - x, fy - y)
+    const unit = Math.hypot(W, H) / Math.SQRT2
+    const t = seek.valueAsNumber / 100
+    const r = (get('percent').checked ? unit : far) * t
+    // A percentage is relative to the normalized diagonal, not the width.
+    const clip = get('percent').checked ? seek.value + '%' : r * bay.getBoundingClientRect().width / W + 'px'
+    night.style.clipPath = 'circle(' + clip + ' at ' + x / W * 100 + '% ' + y / H * 100 + '%)'
+    const segment = 'M' + x + ' ' + y + 'L' + fx + ' ' + fy
+    get('distance').setAttribute('d', segment)
+    get('shadow').setAttribute('d', segment)
+    get('origin').setAttribute('transform', 'translate(' + x + ' ' + y + ')')
+    for (const [id, cx, cy] of [['ring',x,y],['corner',fx,fy]]) {
+      get(id).setAttribute('cx', cx)
+      get(id).setAttribute('cy', cy)
+    }
+    get('ring').setAttribute('r', r)
+    const scale = Math.min(1, r / far)
+    get('missing').setAttribute('d', 'M' + (x + (fx - x) * scale) + ' ' +
+      (y + (fy - y) * scale) + 'L' + fx + ' ' + fy)
+    const gap = Math.max(0, far - r)
+    get('gap').classList.toggle('covered', gap === 0)
+    get('corner').setAttribute('fill', gap ? '#ffbf63' : '#5af3ff')
+    get('gap').textContent = gap ? 'Gap ' + (gap < .1 ? '< 0.1' : gap.toFixed(1)) + ' px' : 'All covered'
+    get('radius').textContent = r.toFixed(1)
+    get('target').textContent = far.toFixed(1)
+    get('progress').textContent = seek.value + '%'
+    bay.setAttribute('aria-label', 'Center at ' + x + ', ' + y + '. Tap or use arrow keys to move the center')
+  }
+  function pause() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    get('play').textContent = '▶ Play'
+    get('play').setAttribute('aria-pressed','false')
+  }
+  function position(left, top) {
+    pause()
+    x = Math.round(Math.max(0, Math.min(W, left)))
+    y = Math.round(Math.max(0, Math.min(H, top)))
+    render()
+  }
+  bay.onclick = event => {
+    const box = bay.getBoundingClientRect()
+    position((event.clientX - box.left) * W / box.width, (event.clientY - box.top) * H / box.height)
+  }
+  bay.onkeydown = event => {
+    const delta = {ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]}[event.key]
+    if (!delta) return
+    event.preventDefault()
+    position(x + delta[0], y + delta[1])
+  }
+  for (const control of [seek, get('percent'), get('farthest')]) control.oninput = () => { pause(); render() }
+  get('reset').onclick = () => { get('percent').checked = true; seek.value = 46; position(600,80) }
+  get('center').onclick = () => position(400,200)
+  get('end').onclick = () => { pause(); seek.value = 100; render() }
+  get('play').onclick = () => {
+    if (frame) return pause()
+    const initial = seek.valueAsNumber === 100 ? 0 : seek.valueAsNumber
+    const start = performance.now()
+    get('play').setAttribute('aria-pressed','true')
+    get('play').textContent = 'Ⅱ Pause'
+    function tick(now) {
+      seek.value = Math.min(100, initial + (now - start) / 18)
+      render()
+      if (seek.valueAsNumber === 100) pause()
+      else frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+  new ResizeObserver(render).observe(bay)
+  render()
+</script>
+</html>

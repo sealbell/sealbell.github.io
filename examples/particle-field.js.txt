@@ -256,7 +256,8 @@
     if (floating) toggle.setAttribute('aria-description', status)
     else toggle.title = status
     if (!enabled || reduced.matches || document.hidden || document.fullscreenElement ||
-        search.open || root.dataset.intro || focused) return stop()
+        search.open || root.dataset.intro || root.dataset.languageMotion === 'waiting' ||
+        root.dataset.languageMotion === 'in' || focused) return stop()
     if (active) {
       if (root.hasAttribute('data-iris')) {
         cancelAnimationFrame(frame)
@@ -282,7 +283,7 @@
     sync()
   })
   const observer = new MutationObserver(sync)
-  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-iris', 'data-reading-focus']})
+  observer.observe(root, {attributeFilter: ['data-theme', 'data-intro', 'data-language-motion', 'data-iris', 'data-reading-focus']})
   observer.observe(search, {attributeFilter: ['open']})
   reduced.addEventListener('change', sync)
   document.addEventListener('visibilitychange', sync)

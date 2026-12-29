@@ -83,6 +83,25 @@
     .row { gap: 2px }
     strong { font-size: 16px }
   }
+  html:lang(en) main { min-height: 410px }
+  html:lang(en) .strip b { text-align: right; overflow-wrap: anywhere }
+  @media (max-width: 460px) {
+    html:lang(en) h1 { letter-spacing: 0; font-size: 16px }
+    html:lang(en) .actions button { white-space: normal; padding-inline: 4px; font-size: 13px }
+    html:lang(en) article .row { flex-wrap: wrap; gap: 2px }
+    html:lang(en) article b, :lang(en) .strip b { font-size: 11px }
+    html:lang(en) article strong { font-size: 14px; line-height: 1.3 }
+    html:lang(en) article input { padding-inline: 3px }
+    /* Leave room for the full English draft at 16px, including on narrow phones. */
+    html:lang(en) #write .pair { grid-template-columns: 1fr }
+    html:lang(en) #write article {
+      display: grid; grid-template-columns: minmax(0,1fr) 66px;
+      align-items: center; gap: 4px 8px; padding-block: 6px;
+    }
+    html:lang(en) #write .row { grid-column: 1 / -1 }
+    html:lang(en) #write input { min-width: 0; margin: 0 }
+    html:lang(en) #write button { min-height: 38px }
+  }
 </style>
 <main>
   <header>
@@ -237,7 +256,7 @@
   }
 
   function selectExperiment() {
-    writing = location.hash === '#write'
+    writing = location.hash === '#write' || location.hash === '#mode=write'
     $('#read').hidden = writing
     $('#write').hidden = !writing
     $('#number').textContent = writing ? '02 / WRITE' : '01 / READ'

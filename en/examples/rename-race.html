@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en-US">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Renaming a chat · Response order and concurrent writes</title>
+<meta name="description" content="Simulate out-of-order responses and concurrent writes in your browser. Try the same steps with and without version checks.">
+<style>
+  * { box-sizing: border-box }
+  body {
+    margin: 0; display: grid; place-items: center; min-height: 100svh;
+    color-scheme: dark; color: #eaf6ff; background: #080f1d;
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  main { width: min(100%, 800px); min-width: 0; background: #101d33; min-height: 376px }
+  h1, p { margin: 0 }
+  header {
+    position: relative; isolation: isolate; overflow: hidden; height: 80px;
+    background: linear-gradient(108deg,#132947 12%,#32527a 70%,#935e68);
+    padding: 14px 20px;
+  }
+  svg {
+    position: absolute; right: 0; bottom: 0; height: 100%; z-index: -1;
+    mask-image: linear-gradient(to right, transparent, black 32%);
+  }
+  h1 { font-size: 19px; font-weight: 650; letter-spacing: .04em }
+  header p { margin-bottom: 3px; font: 12px/1.5 ui-monospace,Consolas,monospace; letter-spacing: .1em; color: #88edf0 }
+  section { padding: 0 20px 10px }
+  .row, label, .tools, .pair { display: flex; align-items: center; gap: 10px }
+  .row, .tools { justify-content: space-between }
+  .tools { min-height: 52px }
+  label, button { min-height: 38px; cursor: pointer; white-space: nowrap }
+  label { gap: 8px }
+  button, input { margin: 0; font: inherit; color: inherit }
+  button { border: 0; border-radius: 8px; background: #233e60; padding: 0 14px }
+  button.primary { background: #68e5e4; color: #082039; font-weight: 650 }
+  button:disabled { background: #1d3049; color: #9fb5ce; cursor: default }
+  @media (hover:hover) { button:enabled:hover { filter: brightness(1.18) } }
+  :focus-visible { outline: 2px solid #ffda9b; outline-offset: 3px }
+  input[type=checkbox] { accent-color: #68e5e4; width: 17px; height: 17px }
+  #reset { color: #c3d7ed; padding-inline: 8px; background: transparent }
+  .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+  article { padding: 11px 14px; background: #172b47; border: 1px solid #304968; border-radius: 10px }
+  .row { color: #c6d8ee; font-size: 13px }
+  b { font: 600 13px/1.5 ui-monospace,Consolas,monospace; color: #72ecea }
+  strong { font-size: 18px; font-weight: 600; display: block; margin-top: 5px }
+  .warning, .warning b { color: #ffd399 }
+  @media (prefers-reduced-motion: no-preference) {
+    article.warning { animation: alert .36s ease-out }
+    @keyframes alert { from { background: #66412f } }
+  }
+  .warning { border-color: #c98e5b }
+  .strip { background: #0a1528; color: #c0d3eb; border-radius: 8px; padding: 0 14px; margin: 10px 0; min-height: 38px; gap: 4px }
+  .strip b { color: #ffd399; font-size: 13px }
+  .actions button, article button { width: 100%; min-height: 42px }
+  #status { padding: 10px 0 0; color: #c2d5ed; font-size: 14px; line-height: 1.6 }
+  #status.warning { color: #ffcf8f }
+  input[type=text] { width: 100%; padding: 5px 7px; margin: 8px 0; border: 1px solid #445c7c; border-radius: 6px; background: #0c1a2e; font-size: 16px }
+  nav { display: flex; justify-content: center; gap: 25px; padding: 14px }
+  a { color: #83eeed; text-underline-offset: 4px }
+  [hidden] { display: none }
+  @media (max-width: 480px) {
+    section, header { padding-inline: 12px }
+    header { background: linear-gradient(100deg,#132947,#2f5177) }
+    svg { right: -32px; mask-image: linear-gradient(to right, transparent 28%, black 62%) }
+    .pair { gap: 8px }
+    article { padding: 10px 8px }
+    .strip { padding-inline: 9px }
+    button { padding-inline: 4px }
+    #status, .row { font-size: 13px }
+  }
+  @media (max-width: 560px) {
+    .tools { min-height: 46px }
+    #write .strip { margin-block: 8px 0 }
+    #write article { padding-block: 8px }
+    #status { padding-top: 7px }
+  }
+  @media (max-width: 315px) {
+    h1 { font-size: 16px }
+    svg { opacity: .55 }
+    section { padding-inline: 7px }
+    .strip, .strip b, #status { font-size: 12px }
+    .row { gap: 2px }
+    strong { font-size: 16px }
+  }
+  html:lang(en) main { min-height: 410px }
+  html:lang(en) .strip b { text-align: right; overflow-wrap: anywhere }
+  @media (max-width: 460px) {
+    html:lang(en) h1 { letter-spacing: 0; font-size: 16px }
+    html:lang(en) .actions button { white-space: normal; padding-inline: 4px; font-size: 13px }
+    html:lang(en) article .row { flex-wrap: wrap; gap: 2px }
+    html:lang(en) article b, :lang(en) .strip b { font-size: 11px }
+    html:lang(en) article strong { font-size: 14px; line-height: 1.3 }
+    html:lang(en) article input { padding-inline: 3px }
+    /* Leave room for the full English draft at 16px, including on narrow phones. */
+    html:lang(en) #write .pair { grid-template-columns: 1fr }
+    html:lang(en) #write article {
+      display: grid; grid-template-columns: minmax(0,1fr) 66px;
+      align-items: center; gap: 4px 8px; padding-block: 6px;
+    }
+    html:lang(en) #write .row { grid-column: 1 / -1 }
+    html:lang(en) #write input { min-width: 0; margin: 0 }
+    html:lang(en) #write button { min-height: 38px }
+  }
+</style>
+<main>
+  <header>
+    <svg viewBox="0 0 350 80" aria-hidden="true">
+      <defs>
+        <linearGradient id="water" x2="0" y2="1">
+          <stop stop-color="#4a91aa"/>
+          <stop offset="1" stop-color="#183052"/>
+        </linearGradient>
+      </defs>
+      <circle cx="226" cy="50" r="27" fill="#ffbf861c"/>
+      <circle cx="226" cy="50" r="20" fill="#ffdfaa"/>
+      <path fill="#bedce8" d="M109 27h39l-13-2-6-3-6 3zm145-9h26l-9-2-4-2z"/>
+      <path d="M0 61l45-5 28-9 26 5 16-5 21 7 30-1 29 10" fill="#284566"/>
+      <path fill="url(#water)" d="M0 60h350v20H0z"/>
+      <path stroke="#ffdb9e" d="M205 61h43m-34 3h18m-23 3h29m-20 4h11m-15 4h8"/>
+      <path fill="#fff2d5" d="M284 49l3-22h7l3 22z"/>
+      <path fill="#f58d6e" d="M286 36h9l1 6h-11z"/>
+      <path fill="#142844" d="M284 28v-2h2v-6l5-4 4 4v6h2v2z"/>
+      <path fill="#ffdd96" d="M288 21h5v5h-5z"/>
+      <path fill="#10213a" d="M350 31l-19 8-14-3-15 12-20-2-9 8-7 2-5 6-17 9 22 1 12 8h72z"/>
+      <path fill="none" stroke="#132641" stroke-width="1.5" d="M165 25q4-1 7 4 1-5 6-6m7-7q3 0 5 3 2-4 5-4"/>
+    </svg>
+    <p id="number"></p>
+    <h1></h1>
+  </header>
+  <section>
+    <div class="tools">
+      <label><input id="guard" type="checkbox"><span></span></label>
+      <button id="reset">↺ Reset</button>
+    </div>
+    <div id="read">
+      <div class="pair">
+        <article id="side"><div class="row">Sidebar<b></b></div><strong></strong></article>
+        <article id="store"><div class="row">Database<b></b></div><strong></strong></article>
+      </div>
+      <div class="row strip"><span id="pending">List on hold</span><b>Weekend Notes · v4</b></div>
+      <div class="pair actions">
+        <button class="primary" id="rename">Use Coastal Ride</button>
+        <button id="deliver">Release list</button>
+      </div>
+    </div>
+    <div id="write" hidden>
+      <div class="pair">
+        <article>
+          <div class="row">Window A<b></b></div>
+          <input type="text" aria-label="Draft in window A" maxlength="36" autocomplete="off">
+          <button class="primary">Save A</button>
+        </article>
+        <article>
+          <div class="row">Window B<b></b></div>
+          <input type="text" aria-label="Draft in window B" maxlength="36" autocomplete="off">
+          <button class="primary">Save B</button>
+        </article>
+      </div>
+      <div class="row strip"><span>Database</span><b id="current"></b></div>
+    </div>
+    <p id="status" role="status"></p>
+    <noscript>Enable JavaScript to control the order of the requests.</noscript>
+  </section>
+  <nav hidden><a href="#read">Response order</a><a href="#write">Concurrent writes</a></nav>
+</main>
+<script>
+  const $ = selector => document.querySelector(selector)
+  const guard = $('#guard')
+  const rename = $('#rename')
+  const deliver = $('#deliver')
+  const editors = Array.from(document.querySelectorAll('#write article'), (el, index) => ({
+    el, field: el.querySelector('input'), button: el.querySelector('button'),
+    version: el.querySelector('b'), name: index ? 'B' : 'A'
+  }))
+  const initial = { title: 'Weekend Notes', version: 4 }
+  let db, visible, waiting, writing
+
+  function say(text, warning = false) {
+    $('#status').textContent = text
+    $('#status').classList.toggle('warning', warning)
+  }
+
+  function showRow(el, row) {
+    el.querySelector('strong').textContent = row.title
+    el.querySelector('b').textContent = 'v' + row.version
+  }
+
+  function paint() {
+    showRow($('#side'), visible)
+    showRow($('#store'), db)
+    $('#side').classList.toggle('warning', visible.version < db.version)
+    $('#pending').textContent = waiting ? 'List on hold' : 'List received'
+    $('#current').textContent = db.title + ' · v' + db.version
+  }
+
+  function reset() {
+    db = visible = initial
+    waiting = { ...db }
+    rename.disabled = deliver.disabled = false
+    for (const editor of editors) {
+      editor.expected = db.version
+      editor.version.textContent = 'From v' + db.version
+      editor.field.value = editor.name === 'A' ? 'Coastal Ride' : 'Lighthouse Sunset'
+      editor.button.textContent = 'Save ' + editor.name
+      editor.button.disabled = editor.field.disabled = false
+      editor.el.classList.remove('warning')
+    }
+    paint()
+    say(writing ? 'Both drafts start at v4. Save one, then the other.' : 'The list read v4. Rename first, then release the list and compare versions.')
+  }
+
+  rename.onclick = () => {
+    db = visible = { title: 'Coastal Ride', version: db.version + 1 }
+    rename.disabled = true
+    paint()
+    say(waiting ? 'Saved. Both sides show v5. The list still holds v4.' : 'The list arrived first. Both sides now show v5.')
+  }
+
+  deliver.onclick = () => {
+    const stale = waiting.version < visible.version
+    if (!guard.checked || !stale) visible = waiting
+    waiting = null
+    deliver.disabled = true
+    paint()
+    if (!stale) say('The sidebar received v4. Rename the chat now.')
+    else if (guard.checked) say('Old title ignored. Both sides stay at v5.')
+    else say('The sidebar fell back to v4. The database kept v5. Try the guard.', true)
+  }
+
+  for (const editor of editors) {
+    editor.button.onclick = () => {
+      const title = editor.field.value.trim()
+      if (!title) {
+        say('Enter a title.', true)
+        editor.field.focus()
+        return
+      }
+      const changed = db.version !== editor.expected
+      if (guard.checked && changed) {
+        say('409 Conflict. Expected v' + editor.expected + ', got v' + db.version + '. Draft kept. Review before retrying.', true)
+        editor.expected = db.version
+        editor.version.textContent = 'Retry v' + db.version
+        editor.button.textContent = 'Retry ' + editor.name
+        editor.el.classList.add('warning')
+        return
+      }
+      db = { title, version: db.version + 1 }
+      editor.version.textContent = 'Saved v' + db.version
+      editor.el.classList.remove('warning')
+      editor.button.disabled = editor.field.disabled = true
+      paint()
+      say(changed ? 'No check. A draft from v4 overwrote v5 as v6.' :
+        'Window ' + editor.name + ' saved. ' + (db.version === 5 ? 'Save the other draft.' : 'The database now holds v6.'), changed)
+    }
+  }
+
+  function selectExperiment() {
+    writing = location.hash === '#write' || location.hash === '#mode=write'
+    $('#read').hidden = writing
+    $('#write').hidden = !writing
+    $('#number').textContent = writing ? '02 / WRITE' : '01 / READ'
+    $('h1').textContent = writing ? 'Conflicting writes' : 'Out-of-order responses'
+    $('label span').textContent = writing ? 'Check version' : 'Guard sidebar'
+    guard.checked = writing
+    reset()
+  }
+  $('nav').hidden = window.self !== window.top
+  guard.onchange = reset
+  $('#reset').onclick = reset
+  window.onhashchange = selectExperiment
+  selectExperiment()
+</script>
+</html>

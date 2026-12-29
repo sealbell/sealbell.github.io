@@ -1,76 +1,46 @@
-// A short design session on the real homepage. Only pointers and guides are drawn
-// onto the canvas. Clipped DOM nodes keep their original sizes and interactions.
-(() => {
-  const root = document.documentElement
-  const button = document.querySelector('#replay')
-  const label = button.querySelector('span')
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const narrow = matchMedia('(max-width: 700px)')
+// Both the homepage intro and the language switch use the same five pointers.
+const cursorArt = (() => {
   if (!window.Path2D || !window.CanvasRenderingContext2D ||
-      !CanvasRenderingContext2D.prototype.roundRect || !window.AbortController) {
-    delete root.dataset.intro
-    return
-  }
+      !CanvasRenderingContext2D.prototype.roundRect || !window.AbortController) return null
+
+  const narrow = matchMedia('(max-width: 700px)')
+  const palette = [
+    {name: 'Seal', color: '#52e5fa'},
+    {name: 'Pixel', color: '#b69bff'},
+    {name: 'Bell', color: '#ffbe67'},
+    {name: 'Wave', color: '#6ce6ac'},
+    {name: 'Byte', color: '#ff86b8'}
+  ]
   const progress = n => Math.max(0, Math.min(n, 1))
   const ease = t => t * t * (3 - 2 * t)
   const mix = (a, b, t) => a + (b - a) * t
   const pointer = new Path2D('M0 0 L5.3 22 L10 14 L19 12 Z')
-  let stop = null
+  const duration = 4000
+  const orbitUntil = 245
+  const drawUntil = duration - 375
 
-  // Avoid cutting through CJK characters or variable-width Latin letters while typing.
-  function textStops(el, left) {
-    const stops = [0]
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    const range = new Range()
-    while (walker.nextNode()) {
-      const node = walker.currentNode
-      for (let i = 0; i < node.length; i++) {
-        range.setStart(node, i)
-        range.setEnd(node, i + 1)
-        const x = range.getBoundingClientRect().right - left
-        if (x > stops.at(-1)) stops.push(x)
-      }
+  function stage(name) {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    canvas.className = name
+    canvas.setAttribute('aria-hidden', 'true')
+    function fit() {
+      const width = canvas.clientWidth
+      const height = canvas.clientHeight
+      const ratio = Math.min(devicePixelRatio, 1.5, Math.sqrt(2800000 / (width * height)))
+      canvas.width = width * ratio
+      canvas.height = height * ratio
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     }
-    return stops
+    return {canvas, ctx, fit}
   }
 
-  function job(selector, kind, start, duration) {
-    const el = document.querySelector(selector)
-    if (!el || !el.getClientRects().length) return
-    const { left, top, width, height } = el.getBoundingClientRect()
-    // The panoramic art has a large blank area behind the text on desktop.
-    const offset = kind === 'scene' && !narrow.matches ? width * .335 : 0
-    const x = left + offset
-    const y = top + (kind === 'rule' ? height : 0)
-    const w = Math.min(innerWidth - x - 9, width - offset)
-    const h = kind === 'rule' ? 0 : height
-    const stops = kind === 'type' ? textStops(el, left) : null
-    return { el, kind, start, end: start + duration, x, y, w, h, stops, offset, width, height }
-  }
-
-  function plan() {
-    const tracks = [
-      ['Seal', '#52e5fa', job('#intro-title', 'type', 680, 1130),
-        job('.lead-story .post-info', 'box', 2180, 850)],
-      ['Pixel', '#b69bff', job('.hero-art', 'scene', 630, 1660),
-        job('.post-row:not([hidden]) ~ .post-row:not([hidden])', 'box', 2600, 575)],
-      ['Bell', '#ffbe67', job('.hello', 'type', 510, 670),
-        job('.tagline', 'type', 1450, 1080)],
-      ['Wave', '#6ce6ac', job('.hero-links', 'box', 1020, 840),
-        job('.lead-story .cover', 'box', 2070, 880)],
-      ['Byte', '#ff86b8', job('.lead-story .magazine-heading', 'rule', 820, 620),
-        job('.feed .magazine-heading', 'rule', 1580, 590),
-        job('.post-row:not([hidden])', 'box', 2350, 770)]
-    ]
-    return tracks.map(([name, color, ...jobs]) => ({name, color, jobs: jobs.filter(Boolean)}))
-      .filter(track => track.jobs.length)
-  }
-
-  function line(ctx, x1, y1, x2, y2) {
-    ctx.beginPath()
-    ctx.moveTo(x1, y1)
-    ctx.lineTo(x2, y2)
-    ctx.stroke()
+  function arc(from, to, t, curve) {
+    return {
+      x: mix(from.x, to.x, ease(t)),
+      y: mix(from.y, to.y, ease(t)) + Math.sin(Math.PI * t) * curve
+    }
   }
 
   function caption(ctx, text, x, y, color) {
@@ -108,6 +78,30 @@
     }
   }
 
+  // Avoid cutting through CJK characters or variable-width Latin letters while typing.
+  function textStops(el, left) {
+    const stops = [0]
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const range = new Range()
+    while (walker.nextNode()) {
+      const node = walker.currentNode
+      for (let i = 0; i < node.length; i++) {
+        range.setStart(node, i)
+        range.setEnd(node, i + 1)
+        const x = range.getBoundingClientRect().right - left
+        if (x > stops.at(-1)) stops.push(x)
+      }
+    }
+    return stops
+  }
+
+  function line(ctx, x1, y1, x2, y2) {
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+  }
+
   function advance(ctx, task, t, color) {
     const { el, kind, x, y, w, h, stops } = task
     const fraction = progress(t / .83)
@@ -121,13 +115,15 @@
     ctx.strokeStyle = color
     ctx.fillStyle = color
     if (kind === 'type') {
-      el.style.clipPath = 'inset(-4px ' + (100 - width / w * 100) + '% -4px -4px)'
+      const right = task.width - task.offset - width
+      el.style.clipPath = fraction < 1 ? 'inset(-4px ' + right + 'px -4px -4px)' : 'none'
       ctx.fillRect(px, y + .09 * h, 2.5, h * .84)
       ctx.globalAlpha *= .55
       ctx.setLineDash([4, 5])
       line(ctx, x - 8, y + h, x + w + 6, y + h)
     } else if (kind === 'rule') {
-      el.style.opacity = .2 + .8 * amount
+      // Reveal the label and its controls only as the underline reaches them.
+      el.style.clipPath = fraction < 1 ? 'inset(0 ' + (w - width) + 'px -3px 0)' : 'none'
       ctx.lineWidth = 2
       line(ctx, x, y, px, y)
       ctx.fillRect(x - 3, y - 3, 6, 6)
@@ -140,7 +136,7 @@
       el.style.clipPath = fraction < 1 ? 'inset(0 ' + right + 'px ' + bottom + 'px 0)' : 'none'
       ctx.strokeRect(x, y, width, height)
       for (const dx of [x, px]) for (const dy of [y, py]) ctx.fillRect(dx - 3, dy - 3, 6, 6)
-      if (width > 95 && height > 46) {
+      if (kind !== 'selection' && width > 95 && height > 46) {
         caption(ctx, Math.round(width) + ' × ' + Math.round(height), px - 95, py - 30, color)
       }
       if (kind === 'scene' && py >= 0 && y < innerHeight) {
@@ -154,71 +150,234 @@
     return {x: px, y: py}
   }
 
-  function arc(from, to, t, curve) {
-    return {
-      x: mix(from.x, to.x, ease(t)),
-      y: mix(from.y, to.y, ease(t)) + Math.sin(Math.PI * t) * curve
-    }
-  }
-
   function clearTask({el}) {
     el.style.removeProperty('clip-path')
     el.style.removeProperty('opacity')
   }
 
+  function job(el, kind = 'box', start = 0, duration = 0) {
+    if (typeof el === 'string') el = document.querySelector(el)
+    if (!el) return
+    const {left, top, width, height, bottom, right} = el.getBoundingClientRect()
+    if (!width || !height || bottom <= 0 || right <= 0 || left >= innerWidth) return
+    // Keep the entire lead story together when the fold falls between the
+    // cover and its text. Other blocks are scheduled only if they intersect.
+    if (top >= innerHeight) {
+      const story = el.closest('.lead-story')
+      if (!story || story.getBoundingClientRect().top >= innerHeight) return
+    }
+    // A single caret cannot follow two wrapped lines. Frame the block instead.
+    if (kind === 'type' && height > parseFloat(getComputedStyle(el).lineHeight) * 1.5) kind = 'selection'
+    const offset = Math.max(-left, kind === 'scene' && !narrow.matches ? width * .335 : 0)
+    const x = left + offset
+    const y = kind === 'rule' ? Math.min(bottom, innerHeight - 1) : top
+    const stops = kind === 'type' ? textStops(el, left) : null
+    const w = stops?.at(-1) || Math.min(innerWidth, right) - x
+    const visibleHeight = top >= innerHeight ? height : Math.min(innerHeight, bottom) - top
+    const h = kind === 'rule' ? 0 : visibleHeight
+    return {el, kind, start, end: start + duration, x, y, w, h, stops, offset, width, height}
+  }
+
+  // Assign every visible block to the next free pointer. Leave time to travel
+  // between jobs, then fit the whole score to the same clock on both pages.
+  function distribute(tracks, jobs, start, gap, length) {
+    const freeAt = track => (track.at(-1)?.end || 0) + 210
+    for (const task of jobs) {
+      const track = tracks.reduce((a, b) => freeAt(a) <= freeAt(b) ? a : b)
+      task.start = Math.max(start, freeAt(track))
+      task.end = task.start + length
+      track.push(task)
+      start = task.start + gap
+    }
+  }
+
+  function homePlan() {
+    const tracks = [
+      [job('#intro-title', 'type', 680, 1130), job('.lead-story .post-info', 'box', 2180, 950)],
+      [job('.hero-art', 'scene', 630, 1660)],
+      [job('.hello', 'type', 510, 670), job('.tagline', 'type', 1450, 1080)],
+      [job('.primary', 'rule', 440, 590), job('.hero-links', 'box', 1220, 740),
+        job('.lead-story .cover', 'box', 2170, 880)],
+      [job('.lead-story .magazine-heading', 'rule', 820, 620),
+        job('.feed .magazine-heading', 'rule', 1580, 590)]
+    ].map(track => track.filter(Boolean))
+    const rows = document.querySelectorAll(
+      '.magazine > p, #feed-status:not(.sr-only), .post-row:not([hidden]), .feed .more, .site-footer')
+    distribute(tracks, [...rows].map(el => job(el)).filter(Boolean), 2380, 175, 650)
+    return tracks
+  }
+
+  function pagePlan() {
+    // Cancel the normal entrances before measuring. A finished animation
+    // with fill-mode: both would still override the cursor's opacity.
+    for (const animation of document.querySelector('main').getAnimations?.({subtree: true}) || []) {
+      if (['lift', 'tag-in', 'slide-row', 'mascot-in', 'draw-slashes', 'trace'].includes(animation.animationName)) {
+        animation.cancel()
+      }
+    }
+    // Select non-overlapping units. A card includes its image, labels and links.
+    const blocks = document.querySelectorAll([
+      '.primary', '.inner > :not(.prose,.read-side)', '.read-side > .rail', '.inner > .prose > *',
+      '.lab-art, .skyline-art, :is(.lab-hero,.skyline) .wrap > *', '.feed-heading, .lab-card, .moment',
+      '.lab-detail > :not(.workbench)', '.workbench > *',
+      '.site-footer:not(:has(.reading-tools)), .site-footer:has(.reading-tools) > span, .reading-tools'
+    ].join(','))
+    const jobs = [...blocks].map(el => {
+      if (el.matches('h1,.hello,.tagline,.lead')) return job(el, 'type')
+      if (el.matches('.primary,.feed-heading')) return job(el, 'rule')
+      return job(el, 'selection')
+    }).filter(Boolean)
+    const tracks = palette.map(() => [])
+    distribute(tracks, jobs, 520, Math.min(620, 2850 / Math.max(1, jobs.length - 1)), 960)
+    return tracks
+  }
+
+  // On both paths the destination owns the full drawing time. Time spent
+  // fetching HTML, decoding the landscape or waiting for fonts never skips jobs.
+  async function ready() {
+    const images = [...document.querySelectorAll('.landscape[src], .lead-story .cover img')]
+      .filter(img => img.clientWidth && img.decode)
+    const resources = [document.fonts.ready, ...images.map(img => img.decode())]
+    // The lab fills the code panel after its player loads. Measuring the
+    // empty panel can put the footer inside the viewport for a few frames.
+    const source = document.querySelector('.lab-detail #source code:empty')
+    let observer, timeout
+    if (source) resources.push(new Promise(resolve => {
+      observer = new MutationObserver(resolve)
+      observer.observe(source, {childList: true})
+    }))
+    await Promise.race([
+      Promise.allSettled(resources),
+      new Promise(resolve => { timeout = setTimeout(resolve, 800) })
+    ])
+    observer?.disconnect()
+    clearTimeout(timeout)
+  }
+
+  function reveal(stage, from, stop, signal) {
+    const {ctx} = stage
+    const target = {x: innerWidth * .72, y: Math.min(innerHeight * .36, 263)}
+    const options = {signal, passive: true}
+    let tracks, tasks = [], frame, lastPaint = -Infinity
+    function fit() {
+      lastPaint = -Infinity
+      tasks.forEach(clearTask)
+      stage.fit()
+      tracks = document.querySelector('#intro-title') ? homePlan() : pagePlan()
+      tasks = tracks.flat()
+      const scale = drawUntil / Math.max(1, ...tasks.map(task => task.end))
+      for (const task of tasks) {
+        task.start *= scale
+        task.end *= scale
+        task.el.style.opacity = '0'
+      }
+    }
+    const timeout = setTimeout(stop, duration + 500)
+    signal.addEventListener('abort', () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timeout)
+      tasks.forEach(clearTask)
+    }, {once: true})
+    try {
+      fit()
+    } catch (error) {
+      stop()
+      throw error
+    }
+    if (!tasks.length) return stop()
+    window.addEventListener('resize', fit, options)
+    document.addEventListener('pointermove', event => {
+      target.x = event.clientX
+      target.y = event.clientY
+    }, options)
+    const start = performance.now()
+    function tick(now) {
+      const time = Math.max(0, now - start)
+      if (time >= duration) return stop()
+      frame = requestAnimationFrame(tick)
+      if (now - lastPaint < 14) return
+      lastPaint = now
+      ctx.clearRect(0, 0, innerWidth, innerHeight)
+      tracks.forEach((jobs, i) => {
+        const track = palette[i]
+        const angle = i * Math.PI * 2 / palette.length + 2.5 * progress(time / orbitUntil)
+        let point = from(i, time, angle)
+        let prevEnd = orbitUntil
+        let active = false
+        let alpha = point.alpha ?? progress(time / 125)
+        for (const task of jobs) {
+          const baseline = task.stops ? task.h * .85 : 0
+          if (time < task.start) {
+            const dest = {x: task.x, y: task.y + baseline}
+            point = arc(point, dest, progress((time - prevEnd) / (task.start - prevEnd)), i % 2 ? 47 : -24)
+            break
+          }
+          if (time < task.end) {
+            task.el.style.opacity = '1'
+            point = advance(ctx, task, (time - task.start) / (task.end - task.start), track.color)
+            active = true
+            break
+          }
+          if (task.el.style.opacity) clearTask(task)
+          point = {x: task.x + task.w, y: task.y + (baseline || task.h)}
+          prevEnd = task.end
+        }
+        if (!jobs.length || time >= jobs.at(-1).end) {
+          const exit = progress((time - prevEnd) / (duration - prevEnd))
+          const end = {x: target.x + 16 * Math.cos(angle), y: target.y + 16 * Math.sin(angle)}
+          point = arc(point, end, exit, (i - 2) * 36)
+          alpha *= progress((1 - exit) * 3.2)
+        }
+        drawPointer(ctx, track, point, alpha, active)
+      })
+    }
+    frame = requestAnimationFrame(tick)
+  }
+
+  return {palette, stage, progress, arc, drawPointer, ready, reveal}
+})()
+
+;
+// A short design session on the real homepage. Only pointers and guides are drawn
+// onto the canvas. Clipped DOM nodes keep their original sizes and interactions.
+(() => {
+  const root = document.documentElement
+  const button = document.querySelector('#replay')
+  const label = button.querySelector('span')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  if (typeof cursorArt === 'undefined' || !cursorArt) {
+    delete root.dataset.intro
+    return
+  }
+  let stop = null
+
   function play() {
     if (reduced.matches || stop || document.hidden) return
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
+    const stage = cursorArt.stage('intro-canvas')
+    if (!stage) {
       button.hidden = true
       return
     }
     // Lock scrolling before measuring. Replay also starts from the top of the hero.
+    const replayLabel = label.textContent
     root.dataset.intro = 'playing'
     if (scrollY) scrollTo({top: 0, behavior: 'instant'})
-    canvas.className = 'intro-canvas'
-    canvas.setAttribute('aria-hidden', 'true')
-    document.body.append(canvas)
-    const target = {x: innerWidth * .72, y: Math.min(innerHeight * .36, 263)}
-    let tracks, tasks = [], origin
-    function fit() {
-      const width = canvas.clientWidth
-      const height = canvas.clientHeight
-      const ratio = Math.min(devicePixelRatio, 1.5, Math.sqrt(2800000 / (width * height)))
-      canvas.width = width * ratio
-      canvas.height = height * ratio
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-      const logo = document.querySelector('.brand img').getBoundingClientRect()
-      origin = {x: logo.left + logo.width / 2, y: logo.top + logo.height / 2}
-      tracks = plan()
-      tasks = tracks.flatMap(track => track.jobs)
-    }
+    document.body.append(stage.canvas)
+    const logo = document.querySelector('.brand img').getBoundingClientRect()
+    const orbit = (i, time, angle) => ({
+      x: logo.left + logo.width / 2 + 28 * Math.cos(angle),
+      y: logo.top + logo.height / 2 + 21 * Math.sin(angle)
+    })
     const controller = new AbortController()
     const options = { signal: controller.signal, passive: true }
-    let frame, timeout, lastPaint = -Infinity
     stop = () => {
       controller.abort()
-      cancelAnimationFrame(frame)
-      clearTimeout(timeout)
-      tasks.forEach(clearTask)
-      canvas.remove()
+      stage.canvas.remove()
       delete root.dataset.intro
-      label.textContent = '重播开场'
+      label.textContent = replayLabel
       stop = null
     }
     const cancel = stop
-    try {
-      fit()
-    } catch (error) {
-      cancel()
-      throw error
-    }
-    if (!tracks.length) return cancel()
-    const finishAt = Math.max(...tasks.map(task => task.end)) + 420
-    const start = performance.now()
-    timeout = setTimeout(cancel, finishAt + 250)
-    window.addEventListener('resize', fit, options)
     window.addEventListener('pagehide', cancel, options)
     document.addEventListener('keydown', event => {
       if (isScrollKey(event) || (event.target === button && event.key === 'Enter')) return
@@ -229,55 +388,8 @@
     document.addEventListener('click', event => {
       if (!button.contains(event.target)) cancel()
     }, { ...options, capture: true })
-    document.addEventListener('pointermove', event => {
-      target.x = event.clientX
-      target.y = event.clientY
-    }, options)
-    label.textContent = '跳过开场'
-    for (const task of tasks) task.el.style.opacity = '0'
-
-    function tick(now) {
-      const time = now - start
-      if (time > finishAt) return cancel()
-      if (now - lastPaint < 14) {
-        frame = requestAnimationFrame(tick)
-        return
-      }
-      lastPaint = now
-      ctx.clearRect(0, 0, innerWidth, innerHeight)
-      tracks.forEach((track, i) => {
-        const angle = i * Math.PI * 2 / tracks.length + Math.min(time, 290) / 110
-        const orbit = {x: origin.x + 28 * Math.cos(angle), y: origin.y + 21 * Math.sin(angle)}
-        let point = orbit
-        let prevEnd = 275
-        let active = false
-        let alpha = progress(time / 140)
-        for (const task of track.jobs) {
-          if (time < task.start) {
-            point = arc(point, task, progress((time - prevEnd) / (task.start - prevEnd)), i % 2 ? 47 : -24)
-            break
-          }
-          if (time < task.end) {
-            task.el.style.opacity = '1'
-            point = advance(ctx, task, (time - task.start) / (task.end - task.start), track.color)
-            active = true
-            break
-          }
-          if (task.el.style.opacity) clearTask(task)
-          point = {x: task.x + task.w, y: task.y + task.h * (task.stops ? .85 : 1)}
-          prevEnd = task.end
-        }
-        if (time >= track.jobs.at(-1).end) {
-          const exit = progress((time - prevEnd) / (finishAt - prevEnd))
-          const end = {x: target.x + 16 * Math.cos(angle), y: target.y + 16 * Math.sin(angle)}
-          point = arc(point, end, exit, (i - 2) * 36)
-          alpha *= progress((1 - exit) * 3.2)
-        }
-        drawPointer(ctx, track, point, alpha, active)
-      })
-      frame = requestAnimationFrame(tick)
-    }
-    frame = requestAnimationFrame(tick)
+    label.textContent = button.dataset.skip
+    cursorArt.reveal(stage, orbit, cancel, controller.signal)
   }
 
   function isScrollKey(event) {
@@ -312,10 +424,9 @@
     document.addEventListener('keydown', event => {
       if (!isScrollKey(event)) finish()
     }, options)
-    Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 100))])
-      .then(() => {
-        ready = true
-        startWhenVisible()
-      })
+    cursorArt.ready().then(() => {
+      ready = true
+      startWhenVisible()
+    })
   }
 })()
